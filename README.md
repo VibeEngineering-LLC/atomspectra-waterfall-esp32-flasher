@@ -1,5 +1,11 @@
 # ESP32 Flasher
 
+> **Unofficial project.** Not affiliated with, endorsed, sponsored or approved by the manufacturers of the devices, boards and software mentioned here.
+> Product and company names belong to their owners; used here only to identify compatibility.
+>
+> **Неофициальный проект.** Не связан с изготовителями упомянутых здесь приборов, плат и программ и не одобрен, не спонсирован ими.
+> Названия принадлежат их владельцам и используются только для указания совместимости.
+
 Простой прошивальщик для ESP32-устройств на базе Python/PySide6.
 Автоматически загружает актуальную прошивку с GitHub Releases.
 
