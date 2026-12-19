@@ -1,78 +1,49 @@
-# ESP32 Flasher
+# AtomSpectra Flasher для Windows
 
-> **Unofficial project.** Not affiliated with, endorsed, sponsored or approved by the manufacturers of the devices, boards and software mentioned here.
-> Product and company names belong to their owners; used here only to identify compatibility.
->
-> **Неофициальный проект.** Не связан с изготовителями упомянутых здесь приборов, плат и программ и не одобрен, не спонсирован ими.
-> Названия принадлежат их владельцам и используются только для указания совместимости.
+**[Скачать 0.8.1 для Windows x64](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.1/atomspectra-waterfall-esp32-flasher-0.8.1.exe)** · [Описание выпуска](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/tag/v0.8.1) · [SHA-256](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.1/SHA256SUMS.txt) · [Изменения](CHANGELOG.md)
 
-Простой прошивальщик для ESP32-устройств на базе Python/PySide6.
-Автоматически загружает актуальную прошивку с GitHub Releases.
+Программа устанавливает прошивки на платы ESP32 через USB. Вы выбираете проект, версию и COM-порт. Прошивальщик находит подходящий образ в GitHub Releases и записывает его на плату. Для готового EXE устанавливать Python не требуется.
 
-[Скачать прошивальщик 0.8.1 для Windows x64](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.1/atomspectra-waterfall-esp32-flasher-0.8.1.exe) · [Контрольная сумма и описание](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/tag/v0.8.1)
+## Быстрый старт
 
-## AtomSpectra · Waveshare ESP32-S3-ETH
+Понадобятся Windows 10 или 11 x64, доступ к GitHub и USB-кабель с передачей данных. Перед установкой сохраните важные записи и настройки.
 
-[Фото, документация и инструкция](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32/blob/boards/waveshare-s3-eth-sd6/docs/WAVESHARE-S3-ETH.md) · [Релиз sd6](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32/releases/tag/waveshare-s3-eth-v1.2.45-sd6)
+1. Подключите плату к ПК и запустите скачанный EXE.
+2. В поле **Проект** выберите точную модель и вариант подключения прибора. При запуске выбран Radex USB. Для «Водопада» на плате с RJ45 выберите **AtomSpectra · Waveshare ESP32-S3-ETH**.
+3. Дождитесь списка **Версия**. Выберите нужный выпуск прошивки. Номер версии прошивальщика и версия прошивки платы различаются.
+4. В поле **COM-порт** выберите порт подключённой платы. Кнопка **Обновить** перечитывает список портов.
+5. Проверьте режим записи и нажмите **Установить**. Оставьте плату подключённой до сообщения о завершении.
 
-Для первой установки отключите спектрометр и кабель PoE, затем подключите кабель данных к USB-C под RJ45.
-При необходимости удерживайте BOOT, нажмите и отпустите RESET, затем отпустите BOOT.
-Выберите **AtomSpectra · Waveshare ESP32-S3-ETH** и порт платы. Профиль загружает только
-`waveshare-s3-eth.factory.bin` с проверкой по `SHA256SUMS.txt`. Запись с нулевого
-адреса сбросит настройки Wi-Fi. Полный сброс дополнительно стирает записи во Flash.
-Для обновления sd5 через веб-интерфейс платы выберите `waveshare-s3-eth.ota.bin`.
+> **Полный сброс перед прошивкой** стирает всю внутреннюю Flash, включая историю и настройки. Даже без полного сброса заводской образ может перезаписать настройки сети. Доступность режима **Обновление: сохранить настройки** зависит от проекта.
 
-## Требования
+## «Водопад» на Waveshare ESP32-S3-ETH
 
-- Windows 10/11 x64
-- Интернет-соединение (прошивка тянется с GitHub при каждом запуске)
-- USB-драйвер платы (CH340 / CP2102 / FTDI)
+[Пошаговая инструкция с фото](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32/blob/boards/waveshare-s3-eth-sd6/docs/WAVESHARE-S3-ETH.md) · [Прошивка sd6](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32/releases/tag/waveshare-s3-eth-v1.2.45-sd6) · [Документация Waveshare](https://www.waveshare.com/wiki/ESP32-S3-ETH)
 
-## Использование
+| Задача | Как действовать |
+|---|---|
+| Первая установка | Отключите спектрометр и кабель PoE. Подключите ПК к **USB-C под RJ45**. Выберите **AtomSpectra · Waveshare ESP32-S3-ETH** → **sd6** → COM-порт → **Установить**. |
+| Порт не появился | Удерживайте BOOT, нажмите и отпустите RESET, затем отпустите BOOT. Нажмите **Обновить** рядом с COM-портом. |
+| Первый запуск | Отсоедините ПК. Подключите спектрометр, сеть и питание. Подключитесь к **AtomSpectra-Setup**, откройте [портал](http://192.168.4.1/) и настройте домашний Wi-Fi. После перезагрузки найдите адрес LAN в списке DHCP роутера. |
+| Переход с sd5 с сохранением настроек | Откройте на плате **Система → Прошивка** и загрузите [образ OTA](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32/releases/tag/waveshare-s3-eth-v1.2.45-sd6) с именем `waveshare-s3-eth.ota.bin`. |
 
-1. Запустить `atomspectra-waterfall-esp32-flasher-X.Y.Z.exe` (скачать с
-   [Releases](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/latest))
-2. Выбрать проект из выпадающего списка
-3. Выбрать версию прошивки (по умолчанию — последний релиз; можно откатиться на более раннюю)
-4. Выбрать COM-порт платы
-5. Для AtomSpectra (водопад) — опционально указать IP платы и оставить включённым
-   «Перезагрузить плату по сети перед прошивкой»: плата успеет корректно закрыть открытый
-   сегмент водопада до аппаратного сброса esptool. У остальных проектов этого шага нет.
-6. Нажать «Установить»
+Профиль Waveshare загружает только `waveshare-s3-eth.factory.bin` и сверяет SHA-256 по `SHA256SUMS.txt`. При установке этого образа настройки Wi-Fi сбрасываются. Общий профиль «AtomSpectra (водопад ESP32-S3)» предназначен для другой платы.
 
-Flasher автоматически загрузит выбранную версию прошивки с GitHub и прошьёт плату.
+Оба профиля «Водопада» предлагают **Перезагрузить плату по сети перед прошивкой**. Если плата уже работает и доступна по сети, укажите её IP, чтобы она успела закрыть текущий сегмент. При первой установке IP не требуется.
 
-## ⚠ Перед использованием
+## Поддерживаемые проекты
 
-Flasher **стирает и перезаписывает флэш-память** выбранной платы ESP32. Убедитесь, что:
-
-- выбран правильный COM-порт **именно вашей платы** (посторонние USB-UART-устройства —
-  звуковые карты, адаптеры — прошивать нельзя, это выведет их из строя);
-- прошивка не прерывается (не отключайте плату во время записи) — прерывание может
-  потребовать восстановления платы в режиме загрузчика.
-
-Flasher прошивает только плату ESP32; на подключённый к плате измерительный прибор
-он не воздействует.
-
-## Отказ от ответственности
-
-Программа предоставляется «как есть», без каких-либо гарантий. Автор не несёт
-ответственности за любой прямой или косвенный ущерб: неработоспособность платы или
-подключённого оборудования, потерю данных, ошибочную прошивку не того устройства.
-Используя программу, вы действуете на свой страх и риск.
-
-## Поддерживаемые устройства
-
-| Проект | Репо прошивки |
-|--------|--------------|
-| Radex Gateway, USB-кабель (основной) | VibeEngineering-LLC/radex-esp32 |
-| Radex Gateway, Bluetooth и USB (ESP32-S3 N16R8) | VibeEngineering-LLC/radex-esp32 |
-| AtomSpectra · Waveshare ESP32-S3-ETH | VibeEngineering-LLC/atomspectra-waterfall-esp32 |
-| AtomSpectra (водопад ESP32-S3) | VibeEngineering-LLC/atomspectra-waterfall-esp32 |
-| AtomFast BLE Gateway (ESP32) | VibeEngineering-LLC/atomfast-esp32 |
-| AtomFast BLE Gateway (ESP32-S3 N16R8) | VibeEngineering-LLC/atomfast-esp32 |
-| RadonEye BLE Gateway (ESP32) | VibeEngineering-LLC/radoneye-esp32 |
-| ATOMTEX БДКГ-05 USB Gateway (ESP32-S3) | VibeEngineering-LLC/atomtex-esp32 |
+| Название в программе | Выпуски прошивки |
+|---|---|
+| Radex Gateway, USB-кабель (основной) | [radex-esp32](https://github.com/VibeEngineering-LLC/radex-esp32/releases) |
+| Radex Gateway, Bluetooth и USB (ESP32-S3 N16R8) | [radex-esp32](https://github.com/VibeEngineering-LLC/radex-esp32/releases) |
+| AtomSpectra (водопад ESP32-S3) | [atomspectra-waterfall-esp32](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32/releases) |
+| AtomSpectra · Waveshare ESP32-S3-ETH | [atomspectra-waterfall-esp32](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32/releases) |
+| AtomFast BLE Gateway (ESP32) | [atomfast-esp32](https://github.com/VibeEngineering-LLC/atomfast-esp32/releases) |
+| AtomFast BLE Gateway (ESP32-S3 N16R8) | [atomfast-esp32](https://github.com/VibeEngineering-LLC/atomfast-esp32/releases) |
+| AtomFast Gateway, ESP-IDF (ESP32-S3 N16R8) | [atomfast-esp32](https://github.com/VibeEngineering-LLC/atomfast-esp32/releases) |
+| RadonEye BLE Gateway (ESP32) | [radoneye-esp32](https://github.com/VibeEngineering-LLC/radoneye-esp32/releases) |
+| ATOMTEX БДКГ-05 USB Gateway (ESP32-S3) | [atomtex-esp32](https://github.com/VibeEngineering-LLC/atomtex-esp32/releases) |
 
 ### Radex Gateway (ESP32-S3 N16R8)
 
@@ -116,31 +87,41 @@ USB-OTG (подробности — в README прошивки). Порядок 
 (список релизов, загрузка, проверка суммы, запись NVS, esptool) выполнена из скрипта без окна на плате
 с релизом v0.1.0-e16g.
 
-## Обновление прошивки
+## Если установка не начинается
 
-Flasher при каждом запуске запрашивает `latest release` с GitHub API и кэширует файлы
-в `%LOCALAPPDATA%\atomspectra-flasher\cache\<repo>\<tag>\`.
-Для принудительного обновления нажать «Обновить прошивку» в UI.
+- **Нет COM-порта.** Проверьте кабель, разъём и драйвер USB вашей платы. Отключите и подключите плату, чтобы определить её порт. Закройте другие программы, которые могут его занимать.
+- **Нет нужной версии.** Проверьте выбранный проект. Программа запрашивает до 30 последних релизов репозитория и оставляет выпуски с подходящим именем файла. Для профилей с обязательными контрольными суммами нужен также список с суммой образа.
+- **Нет соединения.** Проверьте доступ к GitHub и повторите попытку позже. При превышении лимита запросов GitHub список может быть недоступен. Даже при наличии кэша для выбора версии нужен интернет.
 
-При отсутствии интернета или превышении rate limit GitHub API — flasher показывает
-fatal-сообщение. Offline-режим не поддерживается.
+Кэш загрузок хранится в `%LOCALAPPDATA%\atomspectra-flasher\cache`. Прошивальщик записывает только плату ESP32.
 
 ## Сборка из исходников
+
+Для сборки 0.8.1 использовался Python 3.12.3 x64. Выполните команды в PowerShell из корня репозитория.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python scripts/make_icon.py       # если ассетов ещё нет
-python -m flasher                 # запуск без сборки .exe
-```
-
-Сборка `.exe`:
-
-```powershell
+python -m pip install -r requirements-build-0.8.1.txt
+python -m flasher
+# Закройте окно программы перед сборкой EXE.
 python -m PyInstaller --noconfirm --clean atomspectra-waterfall-esp32-flasher.spec
-# → dist/atomspectra-waterfall-esp32-flasher-X.Y.Z.exe (версия — из flasher/__init__.py)
 ```
+
+Готовый файл появится в `dist`. Версия берётся из [flasher/__init__.py](flasher/__init__.py).
+
+> **Unofficial project.** Not affiliated with, endorsed, sponsored or approved by the manufacturers of the devices, boards and software mentioned here.
+> Product and company names belong to their owners; used here only to identify compatibility.
+>
+> **Неофициальный проект.** Не связан с изготовителями упомянутых здесь приборов, плат и программ и не одобрен, не спонсирован ими.
+> Названия принадлежат их владельцам и используются только для указания совместимости.
+
+## Отказ от ответственности
+
+Программа предоставляется «как есть», без каких-либо гарантий. Автор не несёт
+ответственности за любой прямой или косвенный ущерб: неработоспособность платы или
+подключённого оборудования, потерю данных, ошибочную прошивку не того устройства.
+Используя программу, вы действуете на свой страх и риск.
 
 ## Лицензия
 
