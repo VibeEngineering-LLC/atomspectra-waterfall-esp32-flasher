@@ -9,6 +9,19 @@
 Простой прошивальщик для ESP32-устройств на базе Python/PySide6.
 Автоматически загружает актуальную прошивку с GitHub Releases.
 
+[Скачать прошивальщик 0.8.1 для Windows x64](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.1/atomspectra-waterfall-esp32-flasher-0.8.1.exe) · [Контрольная сумма и описание](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/tag/v0.8.1)
+
+## AtomSpectra · Waveshare ESP32-S3-ETH
+
+[Фото, документация и инструкция](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32/blob/boards/waveshare-s3-eth-sd6/docs/WAVESHARE-S3-ETH.md) · [Релиз sd6](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32/releases/tag/waveshare-s3-eth-v1.2.45-sd6)
+
+Для первой установки отключите спектрометр и кабель PoE, затем подключите кабель данных к USB-C под RJ45.
+При необходимости удерживайте BOOT, нажмите и отпустите RESET, затем отпустите BOOT.
+Выберите **AtomSpectra · Waveshare ESP32-S3-ETH** и порт платы. Профиль загружает только
+`waveshare-s3-eth.factory.bin` с проверкой по `SHA256SUMS.txt`. Запись с нулевого
+адреса сбросит настройки Wi-Fi. Полный сброс дополнительно стирает записи во Flash.
+Для обновления sd5 через веб-интерфейс платы выберите `waveshare-s3-eth.ota.bin`.
+
 ## Требования
 
 - Windows 10/11 x64
@@ -52,19 +65,41 @@ Flasher прошивает только плату ESP32; на подключё�
 
 | Проект | Репо прошивки |
 |--------|--------------|
+| Radex Gateway, USB-кабель (основной) | VibeEngineering-LLC/radex-esp32 |
+| Radex Gateway, Bluetooth и USB (ESP32-S3 N16R8) | VibeEngineering-LLC/radex-esp32 |
+| AtomSpectra · Waveshare ESP32-S3-ETH | VibeEngineering-LLC/atomspectra-waterfall-esp32 |
 | AtomSpectra (водопад ESP32-S3) | VibeEngineering-LLC/atomspectra-waterfall-esp32 |
 | AtomFast BLE Gateway (ESP32) | VibeEngineering-LLC/atomfast-esp32 |
 | AtomFast BLE Gateway (ESP32-S3 N16R8) | VibeEngineering-LLC/atomfast-esp32 |
-| Radex Gateway, BLE и USB (ESP32-S3 N16R8) | VibeEngineering-LLC/radex-esp32 |
 | RadonEye BLE Gateway (ESP32) | VibeEngineering-LLC/radoneye-esp32 |
 | ATOMTEX БДКГ-05 USB Gateway (ESP32-S3) | VibeEngineering-LLC/atomtex-esp32 |
 
-Прошивка Radex-шлюза настраивается уже после заливки и требует платы **N16R8**
-(16 МБ флеша, 8 МБ PSRAM): образ идёт без пароля Wi-Fi и без MAC прибора. Плата
-поднимает свою точку доступа, сеть выбирается с телефона, а прибор Radex находится
-в эфире сам. Прибор можно подключить и USB-кабелем: прошивка сама выбирает канал (USB, если прибор воткнут,
-иначе BLE); для питания прибора по USB на плате нужна замкнутая перемычка USB-OTG (подробности — в README
-прошивки). Порядок шагов программа печатает после успешной прошивки.
+### Radex Gateway (ESP32-S3 N16R8)
+
+Для прибора Radex MR107ion в списке две записи. Обе требуют платы **N16R8** (16 МБ флеша, 8 МБ PSRAM).
+
+| Запись в списке | Прибор подключается | Полный образ | Обновление |
+|---|---|---|---|
+| Radex Gateway, USB-кабель (основной) | только USB-кабелем | `firmware-usb.factory.bin` | `radex-gw-idf-usb.bin` |
+| Radex Gateway, Bluetooth и USB | по Bluetooth или USB-кабелем (USB, если прибор воткнут) | `firmware.factory.bin` | `radex-gw-idf.bin` |
+
+Вариант прошивки определяется только выбранной записью, то есть именами файлов релиза. Список версий каждой
+записи содержит релизы, где есть её полный образ; релизы без вариантов (v1.14.5) видны только в записи
+«Bluetooth и USB». Файлы проверяются по контрольным суммам из `sha256sums.txt` того же релиза: релиз без суммы
+на полный образ в список не попадает, файл без суммы не записывается.
+
+- **Обычная прошивка** пишет полный образ со смещения 0x0. Сохранённая сеть и настройки платы теряются,
+  история измерений, журнал и снимки не затрагиваются.
+- **«Обновление: сохранить настройки»** пишет приложение (смещение 0x20000) и `ota_data_initial.bin`
+  (смещение 0xf000, выбор загружаемого раздела), чтобы плата после обновления по сети загрузилась именно с
+  записанного приложения. Сеть, настройки и история не изменяются. Если в релизе нет одного из этих файлов,
+  обновление не выполняется.
+- **«Полный сброс»** стирает всю flash-память: историю измерений, журнал, снимки и настройки. Для Radex
+  программа перед этим спрашивает подтверждение.
+
+Образы идут без пароля Wi-Fi и без MAC прибора. Если сеть не задана перед прошивкой, плата поднимает свою
+точку доступа, и сеть выбирается с телефона. Для питания прибора по USB на плате нужна замкнутая перемычка
+USB-OTG (подробности — в README прошивки). Порядок шагов программа печатает после успешной прошивки.
 
 ### AtomFast Gateway, ESP-IDF (ESP32-S3 N16R8)
 
@@ -109,4 +144,4 @@ python -m PyInstaller --noconfirm --clean atomspectra-waterfall-esp32-flasher.sp
 
 ## Лицензия
 
-MIT
+Исходный код проекта — [MIT](LICENSE). Сборка EXE — [GPL-3.0-or-later](LICENSES/GPL-3.0.txt). [Сторонние компоненты](THIRD_PARTY_NOTICES.md).

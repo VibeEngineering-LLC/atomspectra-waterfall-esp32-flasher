@@ -16,6 +16,7 @@ from . import __version__
 from .ports import list_candidates, pick_default
 from .esphome_nvs_ui import EsphomeNvsMixin
 from .projects import Project, all_projects
+from .selection import SelectionError, build_segments, select_assets
 from .worker import FlashWorker, RebootWorker
 from .updater import (FirmwareRelease, NetworkError, ReleaseNotFoundError,
                       fetch_releases, fetch_text_asset,
@@ -422,21 +423,26 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         # сохранять настройки после него нечего.
         want_update = (prj.supports_update and self.chk_update.isChecked()
                        and not self.chk_erase.isChecked())
-        wanted_name = prj.app_asset_name if want_update else prj.factory_asset_name
-        asset = next(
-            (a for a in self._release.assets if a.name == wanted_name),
-            None,
-        )
-        if asset is None:
+        try:
+            assets = select_assets(prj, self._release, want_update)
+        except SelectionError as e:
             self.btn_install.setEnabled(True)
-            QMessageBox.critical(
-                self, "Установка",
-                f"Asset '{wanted_name}' не найден в релизе {self._release.tag}.")
+            QMessageBox.critical(self, "Установка", str(e))
             return
+        # erase_flash стирает весь чип, включая разделы данных - только после явного «да».
+        erase = self.chk_erase.isChecked()
+        warning = prj.erase_warning if erase else prj.factory_warning
+        if not want_update and warning:
+            title = "Полный сброс" if erase else "Установка полного образа"
+            r = QMessageBox.question(self, title, warning,
+                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if r != QMessageBox.Yes:
+                self.btn_install.setEnabled(True)
+                return
         self._update_mode = want_update
-        self._start_flash(prj, pi.device, asset)
+        self._start_flash(prj, pi.device, assets)
 
-    def _start_flash(self, prj: Project, port: str, asset: object) -> None:
+    def _start_flash(self, prj: Project, port: str, assets: tuple) -> None:
         self.cbo_project.setEnabled(False)
         self.cbo_version.setEnabled(False)
         self.cbo_port.setEnabled(False)
@@ -451,14 +457,16 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         import dataclasses as _dc
         self.progress.setFormat("загрузка прошивки...")
         tag = self._release.tag if self._release else "?"
-        self._log(f"=== Загрузка {getattr(asset, 'name', prj.factory_asset_name)} ({tag}) ===")
+        paths = []
         try:
-            bin_path = get_cached_or_download(
-                prj.github_repo,
-                tag,
-                asset,  # type: ignore[arg-type]
-                progress_cb=self._on_download_progress,
-            )
+            for asset in assets:
+                self._log(f"=== Загрузка {asset.name} ({tag}) ===")
+                paths.append(get_cached_or_download(
+                    prj.github_repo,
+                    tag,
+                    asset,  # type: ignore[arg-type]
+                    progress_cb=self._on_download_progress,
+                ))
         except Exception as e:
             self._log(f"[download] ошибка: {e}")
             self.progress.setFormat("ошибка загрузки")
@@ -471,12 +479,10 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             self.row_reboot.setEnabled(True)
             QMessageBox.critical(self, "Загрузка", f"Не удалось загрузить прошивку:\n{e}")
             return
-        # #RADEX-186 шаг Б: в режиме обновления сегмент один — приложение на
-        # своём смещении; разделы данных (nvs, storage) заливка не трогает.
-        if getattr(self, "_update_mode", False):
-            prj = _dc.replace(prj, segments=prj.resolve_app(bin_path))
-        else:
-            prj = _dc.replace(prj, segments=prj.resolve(bin_path))
+        # #RADEX-186 шаг Б: в режиме обновления пишутся приложение и дополнительные
+        # файлы из update_extra_assets (у Radex - ota_data_initial.bin), разделы
+        # данных (nvs, storage) заливка не трогает.
+        prj = _dc.replace(prj, segments=build_segments(prj, tuple(paths), getattr(self, "_update_mode", False)))
         prj = self._wifi_nvs_segment(prj)
         self._active_project = prj
         self._maybe_network_reboot(prj, port, erase)
@@ -539,6 +545,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.cbo_version.setEnabled(True)
         self.cbo_port.setEnabled(True)
         self.chk_erase.setEnabled(True)
+        self.chk_update.setEnabled(True)
         self.row_reboot.setEnabled(True)
         if self._worker is not None:
             self._worker.deleteLater()

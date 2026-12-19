@@ -13,6 +13,12 @@ MUTATIONS = [
     ("esphome_release_passes_filter", "flasher/updater.py", "if any(a.name == asset_name for a in release.assets):", "if True:", 1),
     ("idf_app_asset_dropped", "flasher/projects.py", "app_asset_name=\"atomfast_gw.bin\",", "app_asset_name=\"\",", 1),
     ("nvs_not_spliced_overlap_returns", "flasher/wifi_flash.py", "if seg_start < nvs_end and seg_end > nvs_start:", "if False:", 5),
+    ("radex_usb_takes_ble_image", "flasher/projects.py", "factory_asset_name=\"firmware-usb.factory.bin\",", "factory_asset_name=\"firmware.factory.bin\",", 7),
+    ("radex_no_ota_data_segment", "flasher/projects.py", "*(FlashSegment(offset, path) for", "*(None for", 2),
+    ("radex_ota_data_wrong_offset", "flasher/projects.py", "*(FlashSegment(offset, path) for", "*(FlashSegment(offset + 0x1000, path) for", 2),
+    ("sums_star_not_stripped", "flasher/updater.py", "\\s+\\*?(.+?)", "\\s+(.+?)", 5),
+    ("sums_guard_off", "flasher/selection.py", "if project.sums_asset_name and not asset.sha256:", "if False:", 4),
+    ("erase_warning_off", "flasher/ui.py", "if self.chk_erase.isChecked() and prj.erase_warning:", "if False:", 2),
 ]
 
 

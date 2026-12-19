@@ -77,7 +77,7 @@ def test_registry_radex_unchanged():
     r = PROJECT_REGISTRY["radex-gateway"]
     assert r.wifi_nvs_offset == 0x9000
     assert r.wifi_nvs_extra_u8 == ()
-    assert r.sums_asset_name == ""
+    assert r.sums_asset_name == "sha256sums.txt"
 
     s3 = PROJECT_REGISTRY["atomfast-gateway-s3"]
     assert s3.factory_asset_name == "atomfast-gw-s3.factory.bin"

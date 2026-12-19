@@ -72,15 +72,24 @@ class Project:
     # прошивке, не от релиза). None - проект запись MAC не умеет.
     esphome_mac_pref_key: int | None = None
 
+    update_extra_assets: tuple[tuple[int, str], ...] = ()  # дополнительные файлы режима «Обновление»: пары (смещение, имя файла релиза), пишутся после приложения
+    factory_warning: str = ""
+    erase_warning: str = ""  # непустое — «Полный сброс» требует подтверждения с этим текстом
+
     def resolve(self, bin_path: Path) -> tuple[FlashSegment, ...]:
         if self.segments_from_factory:
             return (FlashSegment(0x0, bin_path),)
         else:
             return self.segments
 
-    def resolve_app(self, bin_path: Path) -> tuple[FlashSegment, ...]:
-        """Сегменты обновления: одно приложение, разделы данных не тронуты."""
-        return (FlashSegment(self.app_offset, bin_path),)
+    def resolve_app(self, bin_path: Path, extra_paths: tuple[Path, ...] = ()) -> tuple[FlashSegment, ...]:
+        """Сегменты обновления: приложение, затем update_extra_assets; разделы данных не тронуты."""
+        if len(extra_paths) != len(self.update_extra_assets):
+            raise ValueError("число файлов обновления не совпадает с update_extra_assets")
+        return (
+            FlashSegment(self.app_offset, bin_path),
+            *(FlashSegment(offset, path) for (offset, _), path in zip(self.update_extra_assets, extra_paths)),
+        )
 
     @property
     def supports_update(self) -> bool:
@@ -95,8 +104,99 @@ class Project:
         return self.esphome_mac_pref_key is not None and self.esphome_nvs_offset is not None
 
 
+RADEX_ERASE_WARNING = (
+    "Полный сброс сотрёт всю flash-память: историю измерений, журнал и снимки, "
+    "а также сохранённую сеть и настройки. Восстановить их будет нельзя.\n\nПродолжить?")
+
+
 # Реестр проектов
 PROJECT_REGISTRY = {
+    # Radex MR107ion (радон), ESP-IDF, плата ESP32-S3-DevKitC-1 N16R8. Две сборки
+    # прошивки в одном релизе: USB (основная, без Bluetooth) и прежняя универсальная
+    # (Bluetooth и USB). Вариант определяется ТОЛЬКО именами файлов релиза:
+    # внутреннее имя проекта в образах прошивальщик не читает.
+    # Обновление пишет приложение в ota_0 (0x20000) и ota_data_initial.bin в
+    # otadata (0xf000): без этого плата, обновлявшаяся по сети, осталась бы на ota_1.
+    "radex-usb": Project(
+        key="radex-usb",
+        title="Radex Gateway, USB-кабель (основной)",
+        chip="esp32s3",
+        flash_mode="dio",
+        flash_freq="80m",
+        flash_size="detect",
+        before="default_reset",
+        after="hard_reset",
+        stub=True,
+        segments=(),
+        github_repo="VibeEngineering-LLC/radex-esp32",
+        factory_asset_name="firmware-usb.factory.bin",
+        segments_from_factory=True,
+        wifi_nvs_offset=0x9000,
+        sums_asset_name="sha256sums.txt",
+        app_asset_name="radex-gw-idf-usb.bin",
+        app_offset=0x20000,
+        update_extra_assets=((0xf000, "ota_data_initial.bin"),),
+        erase_warning=RADEX_ERASE_WARNING,
+        next_steps=(
+            "Если вы заполнили поля Wi-Fi перед прошивкой, плата уже знает вашу сеть: "
+            "включите её и через несколько секунд откройте Web UI - http://radex-gw.local/ "
+            "(логин и пароль по умолчанию: radex / radex)."
+            "\n"
+            "Если сеть НЕ задавалась, плата поднимет свою точку доступа RadexGW-Setup "
+            "(без пароля): подключитесь к ней с телефона, откроется страница настройки "
+            "(если нет - зайдите на http://192.168.4.1), выберите домашнюю сеть и введите пароль."
+            "\n"
+            "Подключите Radex MR107ion USB-кабелем в порт USB платы (не UART). "
+            "Для питания прибора по USB на плате должна быть замкнута перемычка USB-OTG "
+            "(на оригинальной плате Espressif её нет) - подробности в README прошивки. "
+            "Bluetooth в этом варианте нет."
+            "\n"
+            "Выгрузка на Народмон выключена и включается только вручную."
+        ),
+    ),
+    "radex-gateway": Project(
+        key="radex-gateway",
+        title="Radex Gateway, Bluetooth и USB (ESP32-S3 N16R8)",
+        chip="esp32s3",
+        flash_mode="dio",
+        flash_freq="80m",
+        flash_size="detect",
+        before="default_reset",
+        after="hard_reset",
+        stub=True,
+        segments=(),
+        github_repo="VibeEngineering-LLC/radex-esp32",
+        factory_asset_name="firmware.factory.bin",
+        segments_from_factory=True,
+        wifi_nvs_offset=0x9000,
+        sums_asset_name="sha256sums.txt",
+        app_asset_name="radex-gw-idf.bin",
+        app_offset=0x20000,
+        update_extra_assets=((0xf000, "ota_data_initial.bin"),),
+        erase_warning=RADEX_ERASE_WARNING,
+        next_steps=(
+            "Если вы заполнили поля Wi-Fi перед прошивкой, плата уже знает вашу сеть: "
+            "включите её и через несколько секунд откройте Web UI - http://radex-gw.local/ "
+            "(логин и пароль по умолчанию: radex / radex)."
+            "\n"
+            "Если сеть НЕ задавалась, плата поднимет свою точку доступа RadexGW-Setup "
+            "(без пароля): подключитесь к ней с телефона, откроется страница настройки "
+            "(если нет - зайдите на http://192.168.4.1), выберите домашнюю сеть и введите пароль."
+            "\n"
+            "Затем включите Radex MR107ion рядом с платой. Прибор находится в эфире сам - "
+            "следите за полем 'Найденный прибор Radex' в Web UI. "
+            "Если приборов несколько, впишите нужный адрес в поле 'MAC Radex (AA:BB:CC:DD:EE:FF)' "
+            "и нажмите 'Применить MAC и перезагрузить'."
+            "\n"
+            "Если прибор подключён USB-кабелем (в порт USB платы, не UART): "
+            "плата сама переключится на USB, в Web UI поле 'transport' покажет usb, "
+            "журнал прибора грузится целиком. "
+            "Для питания прибора по USB на плате должна быть замкнута перемычка USB-OTG "
+            "(на оригинальной плате Espressif её нет) - подробности в README прошивки."
+            "\n"
+            "Выгрузка на Народмон выключена и включается только вручную."
+        ),
+    ),
     "atomspectra-waterfall-esp32": Project(
         key="atomspectra-waterfall-esp32",
         title="AtomSpectra (водопад ESP32-S3)",
@@ -112,6 +212,34 @@ PROJECT_REGISTRY = {
         factory_asset_name="firmware.factory.bin",
         segments_from_factory=True,
         pre_flash_http_reboot=True,
+    ),
+    "atomspectra-waveshare-s3-eth": Project(
+        key="atomspectra-waveshare-s3-eth",
+        title="AtomSpectra · Waveshare ESP32-S3-ETH",
+        chip="esp32s3", flash_mode="dio", flash_freq="80m", flash_size="16MB",
+        before="default_reset", after="hard_reset", stub=False, segments=(),
+        github_repo="VibeEngineering-LLC/atomspectra-waterfall-esp32",
+        factory_asset_name="waveshare-s3-eth.factory.bin",
+        sums_asset_name="SHA256SUMS.txt",
+        segments_from_factory=True,
+        pre_flash_http_reboot=True,
+        factory_warning=(
+            "Только Waveshare ESP32-S3-ETH с RJ45 и 16 МБ Flash. "
+            "Отключите спектрометр и кабель PoE. Подключите ПК к USB-C под RJ45.\n\n"
+            "Полный образ сбросит настройки, включая Wi-Fi. Для обновления "
+            "с сохранением настроек используйте OTA в веб-интерфейсе платы.\n\n"
+            "Установить полный образ?"
+        ),
+        erase_warning=(
+            "Waveshare ESP32-S3-ETH. Полный сброс удалит настройки и все записи "
+            "во внутренней Flash. Продолжить?"
+        ),
+        next_steps=(
+            "Отключите ПК. Подключите LAN, спектрометр и питание. "
+            "Сначала подключитесь к сети AtomSpectra-Setup и откройте "
+            "http://192.168.4.1/. Настройте домашний Wi-Fi. После перезагрузки найдите адрес LAN в DHCP роутера. "
+            "Проверьте сеть и microSD на вкладке «Система»."
+        ),
     ),
     "atomfast-gateway": Project(
         key="atomfast-gateway",
@@ -181,33 +309,7 @@ PROJECT_REGISTRY = {
         app_offset=0x20000,
         next_steps="Если вы заполнили поля Wi-Fi перед прошивкой, плата уже знает вашу сеть: включите её и откройте Web UI платы (адрес покажет роутер в списке клиентов). Web UI открывается без пароля - держите плату только в доверенной домашней сети.\nЕсли сеть НЕ задавалась, плата поднимет точку доступа atomfast-gw-setup: подключитесь к ней с телефоном, откроется страница настройки, выберите домашнюю сеть 2.4 ГГц и введите пароль.\nЕсли пароль введён с опечаткой, плата сама вернётся в режим настройки через пару минут.",
     ),
-    # Radex MR107ion (радон) через BLE или USB-кабель. Прошивка ESP-IDF
-    # (radex-esp32 v1.13+), плата ESP32-S3-DevKitC-1 N16R8 (16 MB флеша,
-    # 8 MB PSRAM) - та же, что у водопада AtomSpectra. Канал выбирается
-    # прошивкой автоматически: USB, если прибор воткнут, иначе BLE (есть
-    # выключатель Bluetooth). MAC прибора в бинарник не зашит: плата ищет
-    # Radex в эфире сама, поэтому один общий образ годится всем.
-    "radex-gateway": Project(
-        key="radex-gateway",
-        title="Radex Gateway, BLE и USB (ESP32-S3 N16R8)",
-        chip="esp32s3",
-        flash_mode="dio",
-        flash_freq="80m",
-        flash_size="detect",
-        before="default_reset",
-        after="hard_reset",
-        stub=True,
-        segments=(),  # Будет заменён в resolve
-        github_repo="VibeEngineering-LLC/radex-esp32",
-        factory_asset_name="firmware.factory.bin",
-        segments_from_factory=True,
-        wifi_nvs_offset=0x9000,
-        # #RADEX-186 шаг Б: приложение лежит в релизе отдельным файлом — им
-        # обновляют плату, которая уже настроена, не теряя сеть и привязку.
-        app_asset_name="radex-gw-idf.bin",
-        app_offset=0x20000,
-        next_steps="Если вы заполнили поля Wi-Fi перед прошивкой, плата уже знает вашу сеть: включите её и через несколько секунд откройте Web UI - http://radex-gw.local/ (логин и пароль по умолчанию: radex / radex).\nЕсли сеть НЕ задавалась, плата поднимет свою точку доступа RadexGW-Setup (без пароля): подключитесь к ней с телефона, откроется страница настройки (если нет - зайдите на http://192.168.4.1), выберите домашнюю сеть и введите пароль.\nЗатем включите Radex MR107ion рядом с платой. Прибор находится в эфире сам - следите за полем 'Найденный прибор Radex' в Web UI. Если приборов несколько, впишите нужный адрес в поле 'MAC Radex (AA:BB:CC:DD:EE:FF)' и нажмите 'Применить MAC и перезагрузить'.\nЕсли прибор подключён USB-кабелем (в порт USB платы, не UART): плата сама переключится на USB, в Web UI поле 'transport' покажет usb, журнал прибора грузится целиком. Для питания прибора по USB на плате должна быть замкнута перемычка USB-OTG (на оригинальной плате Espressif её нет) - подробности в README прошивки.\nВыгрузка на Народмон выключена и включается только вручную.",
-    ),
+    # Записи Radex ("radex-usb", "radex-gateway") - в начале реестра.
     "radon-gateway": Project(
         key="radon-gateway",
         title="RadonEye BLE Gateway (ESP32)",

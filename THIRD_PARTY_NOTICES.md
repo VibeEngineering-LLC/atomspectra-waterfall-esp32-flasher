@@ -3,6 +3,27 @@
 This file lists third-party software delivered in this repository and in the release executable of the flasher. The project's own code is under the licence in [LICENSE](LICENSE); the components below keep their own licences.
 Здесь перечислено стороннее ПО, поставляемое в этом репозитории и в исполняемом файле релиза. Собственный код проекта — по [LICENSE](LICENSE); компоненты ниже сохраняют свои лицензии.
 
+## Flasher 0.8.1 · Windows x64
+
+Сборка `atomspectra-waterfall-esp32-flasher-0.8.1.exe` распространяется по [GPL-3.0-or-later](LICENSES/GPL-3.0.txt). Собственный код проекта сохраняет [MIT](LICENSE).
+The Windows executable is distributed under GPL-3.0-or-later. The project's own sources remain under MIT.
+
+[Source / Исходники](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/tree/v0.8.1) · [Build environment / Версии пакетов сборки](requirements-build-0.8.1.txt)
+
+- [CPython 3.12.3](https://github.com/python/cpython/tree/v3.12.3)
+- [esptool 4.12.0](https://github.com/espressif/esptool/tree/v4.12.0)
+- [Qt 6.11.2](https://download.qt.io/official_releases/qt/6.11/6.11.2/) · [PySide6 / shiboken6 6.11.2](https://github.com/pyside/pyside-setup/tree/v6.11.2)
+- [PyInstaller 6.22.2](https://github.com/pyinstaller/pyinstaller/tree/v6.22.2)
+
+Rebuild on Windows / Пересборка в Windows
+
+```powershell
+python -m pip install -r requirements-build-0.8.1.txt
+python -m PyInstaller --noconfirm --clean atomspectra-waterfall-esp32-flasher.spec
+```
+
+## Previous audit / Проверка состава версии 0.7.3
+
 Checked against / Проверено по: `atomspectra-waterfall-esp32-flasher-0.7.3.exe` (SHA-256 `0f945715…9617`) and the `firmware/` folder of the repository.
 
 ## Licence of the executable / Условия распространения exe
