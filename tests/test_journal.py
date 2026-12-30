@@ -136,6 +136,10 @@ def test_fallback_contains_only_current_attempt(window, monkeypatch, tmp_path):
         install(w)
         assert w._journal.failed and marker in w.txt_log.toPlainText()
     text = w.txt_log.toPlainText()
+    w._refresh_ports()
+    w.cbo_project.setCurrentIndex((w.cbo_project.currentIndex() + 1) % w.cbo_project.count())
+    w._on_fetch_error("offline", "network")
+    assert w.txt_log.toPlainText() == text
     assert "first-attempt" not in text
     assert text.count("AtomSpectra Waterfall Flasher") == 1
 

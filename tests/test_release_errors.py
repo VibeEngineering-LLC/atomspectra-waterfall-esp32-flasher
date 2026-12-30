@@ -125,3 +125,31 @@ def test_partial_image_cleanup(tmp_path, monkeypatch, failure):
     with pytest.raises(esphome_wifi.WifiNvsError):
         esphome_wifi.build_esphome_nvs({1: b"test"})
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("size,offset,ok", [
+    (0x390000, 0x390000, True),
+    (0x390001, 0x390000, False),
+    (1, 2, False),  # разные байты в одном стираемом секторе
+])
+def test_segment_boundary_before_erase(tmp_path, monkeypatch, size, offset, ok):
+    image, settings = tmp_path / "image.bin", tmp_path / "settings.bin"
+    image.write_bytes(bytes(size))
+    settings.write_bytes(b"settings")
+    prj = replace(projects.all_projects()[0], segments=(
+        projects.FlashSegment(offset, settings), projects.FlashSegment(0, image)))
+    run = MagicMock(return_value=True)
+    monkeypatch.setattr(flasher, "_run_esptool", run)
+    assert flasher.flash(prj, "COM_TEST", lambda line: None, erase_first=True) is ok
+    assert run.call_count == (2 if ok else 0)
+
+
+def test_reboot_without_save_confirmation(monkeypatch):
+    request = MagicMock()
+    request.return_value.__enter__.return_value.read.side_effect = [
+        json.dumps({"token": "example"}).encode(), b""]
+    monkeypatch.setattr(board_reboot.urllib.request, "urlopen", request)
+    monkeypatch.setattr(board_reboot.time, "sleep", lambda seconds: None)
+    lines = []
+    assert board_reboot.reboot_before_flash("example.invalid", lines.append)
+    assert "не подтверждено" in lines[-1]

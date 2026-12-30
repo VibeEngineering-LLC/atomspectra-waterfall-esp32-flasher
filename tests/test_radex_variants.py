@@ -192,6 +192,22 @@ def window(monkeypatch, tmp_path):
 
     monkeypatch.setattr(ui.MainWindow, "_launch_flash_worker", fake_launch)
 
+    state.settings = {}
+    state.reboots = []
+
+    class Settings:
+        def value(self, key, default, **kwargs):
+            return state.settings.get(key, default)
+
+        def setValue(self, key, value):
+            state.settings[key] = value
+
+    def reboot(job):
+        state.reboots.append(job._ip)
+        job.done.emit(True)
+
+    monkeypatch.setattr(ui, "QSettings", lambda *args: Settings())
+    monkeypatch.setattr(ui.RebootWorker, "start", reboot)
     win = ui.MainWindow()
     state.w = win
     return state
@@ -396,7 +412,10 @@ def test_full_erase_requires_warning_for_other_projects(window):
     assert "сотрёт" in window.dialogs[0][1]
 
 @pytest.mark.parametrize("erase", [True, False])
-def test_waveshare_confirmation(window, erase):
+@pytest.mark.parametrize("ip", ["", "192.0.2.1"])
+def test_waveshare_confirmation(window, erase, ip):
+    window.settings["atomspectra/last_ip"] = ip
+    window.w = ui.MainWindow()
     from PySide6.QtWidgets import QMessageBox
     key = "atomspectra-waveshare-s3-eth"
     name = "waveshare-s3-eth.factory.bin"
@@ -408,3 +427,4 @@ def test_waveshare_confirmation(window, erase):
     window.answer = QMessageBox.Yes
     window.w._on_install()
     assert segments_of(window) == [(0, name)]
+    assert window.reboots == ([ip] if ip else [])

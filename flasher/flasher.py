@@ -110,7 +110,14 @@ def _flash_impl(project: Project, port: str, log: LogCB, baud: int,
     if not project.segments:
         log("[ОШИБКА] Нет данных для записи")
         return False
-    for seg in project.segments:
+    # esptool проверяет пересечения по секторам уже при разборе write_flash.
+    # Отдельная команда erase_flash не должна опередить эту проверку.
+    sector_size = 4096
+    end = 0
+    for seg in sorted(project.segments, key=lambda item: item.offset):
+        if seg.offset < end:
+            log("[ОШИБКА] Несовместимые адреса образов или общий сектор. Запись отменена.")
+            return False
         if not seg.path.is_file():
             log(f"[ОШИБКА] нет файла: {seg.path}")
             return False
@@ -119,6 +126,7 @@ def _flash_impl(project: Project, port: str, log: LogCB, baud: int,
                 or not _verify_sha(seg.path, seg.expected_sha256)):
             log("[ОШИБКА] Размер или контрольная сумма образа не совпадает. Запись отменена.")
             return False
+        end = ((seg.offset + size + sector_size - 1) // sector_size) * sector_size
     if erase_first:
         if phase is not None:
             phase("erase")

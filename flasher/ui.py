@@ -379,20 +379,17 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
     def _refresh_ports(self) -> None:
         self.cbo_port.clear()
         items = list_candidates()
-        shown = 0
         for pi in items:
             if pi.is_blacklisted:
-                self._log(f"[ports] skip {pi.device}: {pi.display}")
                 continue
             self.cbo_port.addItem(pi.display, pi)
-            shown += 1
         default = pick_default(items)
         if default is not None:
             for i in range(self.cbo_port.count()):
                 if self.cbo_port.itemData(i).device == default.device:
                     self.cbo_port.setCurrentIndex(i)
                     break
-        self._log(f"[ports] показано: {shown} (всего {len(items)})")
+        self.btn_refresh.setToolTip(f"Показано портов {self.cbo_port.count()} из {len(items)}")
 
     def _start_thread(self, thread):
         # Qt может доставить результат до полного завершения run().
@@ -450,6 +447,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
                                     prj.sums_asset_name)
         self._fetch_worker.project_key = prj.key
         self._fetch_worker.done.connect(self._on_fetch_done)
+        self.lbl_firmware.setToolTip("")
         self._fetch_worker.error.connect(self._on_fetch_error)
         self._start_thread(self._fetch_worker)
 
@@ -497,7 +495,9 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             "network": ("Ошибка доступа к GitHub", "Проверьте подключение и доступ к GitHub."),
         }[kind]
         self.lbl_firmware.setText(title)
-        self._log(f"[fetch] {title}: {msg}")
+        self.lbl_firmware.setToolTip(msg)
+        if not self._busy and self._journal.path is None and not self._journal.failed:
+            self.txt_log.appendPlainText(f"[fetch] {title}: {msg}")
         self.btn_install.setEnabled(False)
         QMessageBox.critical(self, title, hint)
 

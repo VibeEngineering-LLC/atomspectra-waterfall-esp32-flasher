@@ -78,7 +78,7 @@ def reboot_before_flash(ip: str, log: LogCB, timeout: float = 5.0) -> bool:
             "закрытия сегмента платой..."
         )
         time.sleep(_POST_REBOOT_DELAY_S)
-        log("[reboot] готово — сегмент закрыт, можно прошивать")
+        log("[reboot] ожидание завершено. Сохранение сегмента не подтверждено платой.")
         return True
 
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
