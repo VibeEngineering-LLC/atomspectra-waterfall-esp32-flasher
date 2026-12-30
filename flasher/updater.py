@@ -210,6 +210,8 @@ def _download(url: str, dest: Path, size: int, progress_cb: Callable[[int, int],
         with open(dest, "wb") as f:
             for chunk in r.iter_content(chunk_size=chunk_size):
                 if chunk:
+                    if downloaded + len(chunk) > size:
+                        raise ValueError("Превышен размер файла из описания выпуска")
                     f.write(chunk)
                     downloaded += len(chunk)
                     if progress_cb:

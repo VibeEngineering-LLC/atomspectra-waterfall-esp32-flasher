@@ -83,6 +83,12 @@ class DownloadWorker(QThread, EsphomeNvsMixin):
                                                  expected_sha256=by_path[s.path].sha256)
                             for s in segments)
             project = dataclasses.replace(self.project, segments=checked)
+            if not self.update:
+                from .factory import required_bytes
+                try:
+                    required_bytes(project, paths[0].read_bytes())
+                except Exception as exc:
+                    raise ValueError("Заводской образ повреждён или несовместим с профилем.") from exc
         except Exception as exc:
             self.wifi = None
             self.error.emit(str(exc))
@@ -205,6 +211,8 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             "Обновление: сохранить настройки "
             "(сеть и параметры прибора останутся)")
         self.chk_update.setChecked(False)
+        self._leaving_update = False
+        self.chk_update.toggled.connect(self._track_update)
         self.chk_erase.toggled.connect(lambda on: on and self.chk_update.setChecked(False))
         self.chk_update.toggled.connect(lambda on: on and self.chk_erase.setChecked(False))
         self.chk_update.toggled.connect(self._refresh_install)
@@ -212,6 +220,9 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         row.addWidget(self.chk_update)
         row.addStretch(1)
         root.addLayout(row)
+
+    def _track_update(self, checked):
+        self._leaving_update = not checked
 
     def _build_row_reboot(self, root: QVBoxLayout) -> None:
         # Опциональный шаг для проектов с pre_flash_http_reboot=True
@@ -606,6 +617,9 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             wifi = wants_wifi and bool(ssid)
             mac = prj.supports_esphome_mac and bool(self.txt_mac.text().strip())
             notices = []
+            if self._leaving_update and not erase:
+                notices.append("Режим сохранения настроек выключен. Будет записан заводской "
+                               "образ. Прежние настройки могут быть потеряны.")
             covers_settings = ((prj.supports_esphome_wifi or prj.supports_esphome_mac)
                                and assets[0].size > prj.esphome_nvs_offset)
             if covers_settings and (wifi or mac):
@@ -629,6 +643,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             if r != QMessageBox.Yes:
                 self.btn_install.setEnabled(True)
                 return
+        self._leaving_update = False
         self._update_mode = want_update
         wifi_data = (ssid, self.txt_wifi_pass.text()) if not want_update and wifi else None
         mac_data = self.txt_mac.text().strip() if not want_update and mac else ""

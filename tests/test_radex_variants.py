@@ -169,6 +169,7 @@ def window(monkeypatch, tmp_path):
         return p
 
     monkeypatch.setattr(ui, "get_cached_or_download", fake_download)
+    monkeypatch.setattr("flasher.factory.required_bytes", lambda *a: 1)
 
     def _make_msg_cb(verb):
         def cb(parent, title, text, *a, **kw):
@@ -434,3 +435,13 @@ def test_waveshare_confirmation(window, erase, ip):
     window.w._on_install()
     assert segments_of(window) == [(0, name)]
     assert window.reboots == ([ip] if ip else [])
+
+
+def test_return_to_factory_requires_confirmation(window):
+    release = make_release("v1", ALL_FILES)
+    prepare(window, "radex-usb", release)
+    window.w.chk_update.setChecked(True)
+    prepare(window, "radex-gateway", release)
+    prepare(window, "radex-usb", release)
+    window.w._on_install()
+    assert not window.launched and "настройки" in window.dialogs[-1][1]

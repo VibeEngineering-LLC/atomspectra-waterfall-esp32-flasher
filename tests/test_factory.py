@@ -75,3 +75,28 @@ def test_radex_storage_boundary(merged, tmp_path, monkeypatch, key, extra):
     monkeypatch.setattr(flasher, "_run_esptool", lambda argv, log: calls.append(argv) or True)
     assert flasher.flash(project, "COM_TEST", print) == (extra == 0)
     assert len(calls) == 1 - extra
+
+
+def test_wrong_nvs_layout_before_settings(merged, tmp_path, monkeypatch):
+    from flasher import ui, wifi_flash
+    from flasher.updater import FirmwareAsset
+    from unittest.mock import MagicMock
+    data = bytearray(merged)
+    data[0x8003] = 1
+    source = tmp_path / "image.bin"
+    source.write_bytes(data)
+    asset = FirmwareAsset("image.bin", "", len(data), hashlib.sha256(data).hexdigest())
+    project = projects.PROJECT_REGISTRY["radex-usb"]
+    prepare = MagicMock(return_value=project)
+    monkeypatch.setattr(ui, "get_cached_or_download", lambda *a, **kw: source)
+    monkeypatch.setattr(ui.QSettings, "setValue", lambda *a: None)
+    monkeypatch.setattr(wifi_flash, "prepare_wifi_nvs", prepare)
+    job = ui.DownloadWorker(project, "test", (asset,), False, None, ("example", ""), "")
+    errors = []
+    job.error.connect(errors.append)
+    job.run()
+    assert errors and not prepare.called
+    run = MagicMock(return_value=True)
+    monkeypatch.setattr(flasher, "_run_esptool", run)
+    assert not flasher.flash(replace(project, segments=project.resolve(source)), "COM_TEST", print)
+    assert not run.called

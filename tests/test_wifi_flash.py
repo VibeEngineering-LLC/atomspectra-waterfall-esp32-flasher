@@ -22,7 +22,8 @@ def leftover_files(root: Path) -> list[Path]:
 
 @pytest.fixture
 def tmp_secret_dir(tmp_path, monkeypatch):
-    """Создаёт каталог для секретных временных файлов и перенаправляет tempfile.tempdir."""
+    """Синтетические данные без загрузчика для изолированной проверки NVS."""
+    monkeypatch.setattr("flasher.factory.required_bytes", lambda *a: FACTORY_SIZE)
     d = tmp_path / "sys_tmp"
     d.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(d))

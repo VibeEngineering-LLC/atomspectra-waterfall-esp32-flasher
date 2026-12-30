@@ -1,4 +1,4 @@
-"""Проверка объединённого образа ESP-IDF/ESPHome перед полным сбросом."""
+"""Проверка объединённого образа ESP-IDF/ESPHome до подготовки настроек и записи."""
 import hashlib
 import io
 import struct

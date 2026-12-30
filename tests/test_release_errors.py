@@ -53,6 +53,7 @@ def test_no_erase_on_bad_segment(tmp_path, monkeypatch, data):
 
 
 def test_cleanup_warning_preserves_flash_result(tmp_path, monkeypatch):
+    monkeypatch.setattr("flasher.factory.required_bytes", lambda *a: 4)
     image = tmp_path / "test.bin"
     image.write_bytes(b"test")
     seg = projects.FlashSegment(0, image, True)
@@ -218,6 +219,7 @@ def test_full_reset_capacity(tmp_path, monkeypatch, size, detected, commands):
 
 
 def test_cleanup_stat_denied_after_write(tmp_path, monkeypatch):
+    monkeypatch.setattr("flasher.factory.required_bytes", lambda *a: 4)
     image = tmp_path / "temporary.bin"
     image.write_bytes(b"test")
     project = replace(projects.all_projects()[0], segments=(projects.FlashSegment(0, image, True),))
@@ -226,3 +228,24 @@ def test_cleanup_stat_denied_after_write(tmp_path, monkeypatch):
     lines = []
     assert flasher.flash(project, "COM_TEST", lines.append)
     assert lines[-1].startswith("[cleanup]")
+
+
+def test_excess_download_stops_before_next_chunk(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater, "CACHE_BASE", tmp_path)
+    folder = tmp_path / "repo" / "tag"
+    folder.mkdir(parents=True)
+    old = folder / "test.bin"
+    old.write_bytes(b"past")
+
+    def blocks(**kwargs):
+        yield b"data"
+        yield b"x"
+        pytest.fail("read beyond excessive chunk")
+
+    request = MagicMock()
+    request.return_value.__enter__.return_value.iter_content.side_effect = blocks
+    monkeypatch.setattr(updater.requests, "get", request)
+    asset = updater.FirmwareAsset(old.name, "", 4, None)
+    with pytest.raises(ValueError):
+        updater.get_cached_or_download("repo", "tag", asset)
+    assert list(folder.iterdir()) == [old] and old.read_bytes() == b"past"
