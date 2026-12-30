@@ -21,7 +21,7 @@ MUTATIONS = [
     ("radex_ota_data_wrong_offset", "flasher/projects.py", "*(FlashSegment(offset, path) for", "*(FlashSegment(offset + 0x1000, path) for", 2),
     ("sums_star_not_stripped", "flasher/updater.py", "\\s+\\*?(.+?)", "\\s+(.+?)", 5),
     ("sums_guard_off", "flasher/selection.py", "if project.sums_asset_name and not asset.sha256:", "if False:", 5),
-    ("erase_warning_off", "flasher/ui.py", "if not want_update and warning:", "if False:", 8),
+    ("erase_warning_off", "flasher/ui.py", "if not want_update and warning:", "if False:", 10),
 ]
 
 

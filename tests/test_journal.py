@@ -447,3 +447,59 @@ def test_esphome_worker_missing_key(window, monkeypatch):
     monkeypatch.setattr(ui, "fetch_text_asset", lambda asset: "{}")
     w.btn_install.click()
     assert "не начинались" in messages[-1] and not w._busy and not w._worker
+
+
+@pytest.mark.parametrize("size", [0x390000, 0x390001, 0x400000])
+def test_esphome_factory_overwrites_settings(window, monkeypatch, size):
+    w, messages = window
+    w.cbo_project.setCurrentIndex(next(i for i, p in enumerate(w._projects)
+                                       if p.supports_esphome_wifi))
+    project = w.cbo_project.currentData()
+    asset = FirmwareAsset(project.factory_asset_name, "", size, None)
+    w._on_fetch_done([FirmwareRelease("test", (asset,), "")])
+    started = []
+    monkeypatch.setattr(w, "_start_flash", lambda *args: started.append(True))
+    monkeypatch.setattr(ui.QMessageBox, "question", lambda parent, title, text, *a:
+                        messages.append(text) or ui.QMessageBox.No)
+    w._on_install()
+    assert bool(started) == (size == 0x390000)
+    if not started:
+        assert "раздел настроек" in messages[-1]
+
+
+def test_keep_reboot_disabled(window, monkeypatch):
+    w, _ = window
+    index = next(i for i, p in enumerate(w._projects) if p.pre_flash_http_reboot)
+    w.cbo_project.setCurrentIndex(index)
+    w.txt_ip.setText("192.0.2.1")
+    w.chk_net_reboot.setChecked(True)
+    w.chk_net_reboot.setChecked(False)
+    w.cbo_project.setCurrentIndex(0)
+    w.cbo_project.setCurrentIndex(index)
+    assert not w.chk_net_reboot.isChecked()
+    monkeypatch.setattr(w, "_launch_flash_worker", lambda *a: None)
+    monkeypatch.setattr(ui, "RebootWorker", lambda *a: pytest.fail("unexpected network reboot"))
+    w._maybe_network_reboot(w.cbo_project.currentData(), "COM_TEST", False)
+
+
+def test_esphome_conflict_with_extra_segment(window):
+    w, messages = window
+    w.cbo_project.setCurrentIndex(next(i for i, p in enumerate(w._projects)
+                                       if p.supports_esphome_wifi))
+    project = w.cbo_project.currentData()
+    assets = (FirmwareAsset(project.factory_asset_name, "", 0x390001, None),
+              FirmwareAsset(project.esphome_wifi_key_asset, "", 4, None))
+    w._on_fetch_done([FirmwareRelease("test", assets, "")])
+    w.chk_wifi.setChecked(True)
+    w.txt_wifi_ssid.setText("example")
+    w.btn_install.click()
+    assert "занимает раздел настроек" in messages[-1]
+    assert not w._busy and not w._journal.path
+
+
+def test_partial_list_label(window):
+    w, _ = window
+    w._fetch_worker.skipped.append("another")
+    w._on_fetch_done([w._release])
+    assert "неполный" in w.lbl_firmware.text()
+    assert "последняя" not in w.cbo_version.currentText()

@@ -34,11 +34,12 @@ class FetchWorker(QThread):
         self._owner_repo = owner_repo
         self._asset_name = asset_name
         self._sums_asset = sums_asset
+        self.skipped = []
 
     def run(self) -> None:
         try:
             releases = fetch_releases(self._owner_repo, self._asset_name, self._sums_asset,
-                                      cancelled=self.isInterruptionRequested)
+                                      cancelled=self.isInterruptionRequested, skipped=self.skipped.append)
             if self.isInterruptionRequested():
                 return
             self.done.emit(releases)
@@ -222,7 +223,6 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.chk_net_reboot = QCheckBox(
             "Перезагрузить плату по сети перед прошивкой "
             "(сохранить открытый сегмент)")
-        self.chk_net_reboot.setChecked(True)
         row.addWidget(self.chk_net_reboot)
         row.addWidget(QLabel("IP платы:"))
         self.txt_ip = QLineEdit()
@@ -232,6 +232,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         last_ip = settings.value("atomspectra/last_ip", "", type=str)
         if last_ip:
             self.txt_ip.setText(last_ip)
+        self.chk_net_reboot.setChecked(bool(self.txt_ip.text().strip()))
         row.addWidget(self.txt_ip)
         row.addStretch(1)
         root.addWidget(self.row_reboot)
@@ -418,6 +419,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         if prj is None:
             return
         self._release = None
+        self._partial_list = False
         self._release_key = None
         if self._fetch_worker is not None:
             self._fetch_worker.requestInterruption()
@@ -449,8 +451,6 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.chk_update.setVisible(prj.supports_update)
         if not prj.supports_update:
             self.chk_update.setChecked(False)
-        if prj.pre_flash_http_reboot:
-            self.chk_net_reboot.setChecked(bool(self.txt_ip.text().strip()))
         if not prj.github_repo:
             self.lbl_firmware.setText("-")
             return
@@ -480,8 +480,9 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             return
         self.cbo_version.blockSignals(True)
         self.cbo_version.clear()
+        self._partial_list = bool(self._fetch_worker and self._fetch_worker.skipped)
         for i, rel in enumerate(releases_list):
-            label = rel.tag + (" (последняя)" if i == 0 else "")
+            label = rel.tag + (" (последняя)" if i == 0 and not self._partial_list else "")
             self.cbo_version.addItem(label, rel)
         self.cbo_version.setCurrentIndex(0)
         self.cbo_version.blockSignals(False)
@@ -507,7 +508,11 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             reason = str(exc)
         self.btn_install.setToolTip(reason)
         self.btn_install.setEnabled(not reason)
-        self.lbl_firmware.setText("Неполный комплект" if reason else f"релизов: {self.cbo_version.count()}")
+        summary = "Неполный комплект" if reason else f"релизов: {self.cbo_version.count()}"
+        if self._partial_list:
+            summary += " (список неполный)"
+            reason = (reason + " Не удалось получить часть контрольных сумм.").strip()
+        self.lbl_firmware.setText(summary)
         self.lbl_firmware.setToolTip(reason)
 
     def _on_version_changed(self, _index: int = 0) -> None:
@@ -601,6 +606,16 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             wifi = wants_wifi and bool(ssid)
             mac = prj.supports_esphome_mac and bool(self.txt_mac.text().strip())
             notices = []
+            covers_settings = ((prj.supports_esphome_wifi or prj.supports_esphome_mac)
+                               and assets[0].size > prj.esphome_nvs_offset)
+            if covers_settings and (wifi or mac):
+                self._refresh_install()
+                QMessageBox.warning(self, "Установка", "Образ занимает раздел настроек. "
+                                    "Отключите запись Wi-Fi и очистите поле MAC или выберите другой выпуск.")
+                return
+            if covers_settings:
+                notices.append("Заводской образ затрагивает раздел настроек ESPHome. "
+                               "Сеть, адрес прибора и другие настройки могут быть потеряны.")
             if (prj.supports_esphome_wifi and wifi) or mac:
                 notices.extend(line.removeprefix("[nvs] ") for line in nvs_warning_lines(wifi, mac))
             if needs_empty_password_confirm(ssid, self.txt_wifi_pass.text(), wifi):

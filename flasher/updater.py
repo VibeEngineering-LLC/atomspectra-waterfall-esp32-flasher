@@ -102,7 +102,8 @@ def _apply_sums(release: FirmwareRelease, asset_name: str, sums_name: str) -> Fi
 
 def fetch_releases(owner_repo: str, asset_name: str,
                    sums_asset: str = "", *,
-                   cancelled: Callable[[], bool] | None = None) -> list[FirmwareRelease]:
+                   cancelled: Callable[[], bool] | None = None,
+                   skipped: Callable[[str], None] | None = None) -> list[FirmwareRelease]:
     """Релизы репозитория, в которых есть asset с именем asset_name.
 
     Порядок — как отдаёт GitHub API (новые первыми). Берутся только
@@ -124,6 +125,7 @@ def fetch_releases(owner_repo: str, asset_name: str,
         raise NetworkError(f"HTTP error: {response.status_code} - {response.reason}")
 
     releases = []
+    last_error = None
     try:
         records = response.json()
         if not isinstance(records, list):
@@ -134,7 +136,13 @@ def fetch_releases(owner_repo: str, asset_name: str,
             release = _parse_release(data)
             if any(a.name == asset_name for a in release.assets):
                 if sums_asset:
-                    release = _apply_sums(release, asset_name, sums_asset)
+                    try:
+                        release = _apply_sums(release, asset_name, sums_asset)
+                    except (NetworkError, UnicodeError) as exc:
+                        last_error = exc
+                        if skipped:
+                            skipped(release.tag)
+                        continue
                     if release is None:
                         continue
                 releases.append(release)
@@ -143,6 +151,8 @@ def fetch_releases(owner_repo: str, asset_name: str,
         raise ReleaseFormatError(f"Invalid release data from GitHub API: {e}")
 
     if not releases:
+        if last_error:
+            raise NetworkError("Не удалось получить контрольные суммы") from last_error
         raise ReleaseNotFoundError(
             f"No releases with asset '{asset_name}' in {owner_repo}")
     return releases

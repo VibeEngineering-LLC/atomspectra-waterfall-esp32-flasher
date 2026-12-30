@@ -247,3 +247,17 @@ def test_no_board_password_in_hints():
     text = p.next_steps.lower()
     assert "admin" not in text and "пароль платы" not in text
     assert "без пароля" in text
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_partial_sums_failure(fake_github, reverse):
+    p = PROJECT_REGISTRY["atomfast-gateway-idf"]
+    releases = [dict(tag_name=tag, body="", assets=[
+        asset(p.factory_asset_name), asset(p.sums_asset_name, url="https://example.test/" + tag)
+    ]) for tag in ["first", "second"]]
+    fake_github.releases = releases[::-1] if reverse else releases
+    fake_github.sums["https://example.test/first"] = H1 + "  " + p.factory_asset_name
+    errors = []
+    result = updater.fetch_releases(p.github_repo, p.factory_asset_name, p.sums_asset_name,
+                                    skipped=errors.append)
+    assert [r.tag for r in result] == ["first"] and errors == ["second"]
