@@ -29,6 +29,8 @@ def select_assets(project: Project, release: FirmwareRelease, update: bool) -> t
             if update:
                 msg += " Обновление с сохранением настроек из этого релиза невозможно."
             raise SelectionError(msg)
+        if type(asset.size) is not int or asset.size <= 0:
+            raise SelectionError(f"В выпуске указан неверный размер файла '{name}'.")
         if project.sums_asset_name and not asset.sha256:
             raise SelectionError(
                 f"В релизе {release.tag} нет контрольной суммы для '{name}' в {project.sums_asset_name}."

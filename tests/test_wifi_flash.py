@@ -24,6 +24,7 @@ def leftover_files(root: Path) -> list[Path]:
 def tmp_secret_dir(tmp_path, monkeypatch):
     """Синтетические данные без загрузчика для изолированной проверки NVS."""
     monkeypatch.setattr("flasher.factory.required_bytes", lambda *a: FACTORY_SIZE)
+    monkeypatch.setattr(flasher_mod, "_flash_capacity", lambda *args: 16 << 20)
     d = tmp_path / "sys_tmp"
     d.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(d))

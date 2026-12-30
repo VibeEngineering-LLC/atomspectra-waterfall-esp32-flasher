@@ -51,7 +51,8 @@ def test_factory_before_erase(merged, tmp_path, monkeypatch, damage):
 @pytest.mark.parametrize("key", ["radex-usb", "radex-gateway", "atomfast-gateway-idf",
                                  "atomfast-gateway-s3", "atomspectra-waveshare-s3-eth"])
 @pytest.mark.parametrize("capacity", [0, 8, 16])
-def test_required_flash(key, capacity, tmp_path, monkeypatch):
+@pytest.mark.parametrize("erase", [False, True])
+def test_required_flash(key, capacity, tmp_path, monkeypatch, erase):
     file = tmp_path / "factory.bin"
     file.write_bytes(b"x")
     project = replace(projects.PROJECT_REGISTRY[key], segments=(projects.FlashSegment(0, file),))
@@ -59,13 +60,14 @@ def test_required_flash(key, capacity, tmp_path, monkeypatch):
     monkeypatch.setattr(factory, "required_bytes", lambda *args: 1)
     monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: capacity << 20)
     monkeypatch.setattr(flasher, "_run_esptool", lambda argv, log: seen.append(argv) or True)
-    assert flasher.flash(project, "COM_TEST", print, erase_first=True) == (capacity == 16)
-    assert len(seen) == (2 if capacity == 16 else 0)
+    assert flasher.flash(project, "COM_TEST", print, erase_first=erase) == (capacity == 16)
+    assert len(seen) == ((1 + int(erase)) if capacity == 16 else 0)
 
 
 @pytest.mark.parametrize("key", ["radex-usb", "radex-gateway"])
 @pytest.mark.parametrize("extra", [0, 1])
 def test_radex_storage_boundary(merged, tmp_path, monkeypatch, key, extra):
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: 16 << 20)
     path = tmp_path / "radex.bin"
     data = merged.ljust(0x620000 + extra, bytes([255]))
     path.write_bytes(data)
@@ -100,3 +102,25 @@ def test_wrong_nvs_layout_before_settings(merged, tmp_path, monkeypatch):
     monkeypatch.setattr(flasher, "_run_esptool", run)
     assert not flasher.flash(replace(project, segments=project.resolve(source)), "COM_TEST", print)
     assert not run.called
+
+
+@pytest.mark.parametrize("detected", ["Unknown", "8MB", "16MB"])
+def test_update_checks_physical_capacity(merged, tmp_path, monkeypatch, detected):
+    file = tmp_path / "app.bin"
+    file.write_bytes(merged[0x20000:])
+    project = projects.PROJECT_REGISTRY["atomfast-gateway-idf"]
+    prj = replace(project, segments=project.resolve_app(file))
+    calls = []
+
+    def tool(argv):
+        if "flash_id" in argv:
+            calls.append("probe")
+            print("Detected flash size:", detected)
+        elif "write_flash" in argv:
+            calls.append("write")
+        else:
+            pytest.fail("unexpected operation")
+
+    monkeypatch.setattr(flasher.esptool, "main", tool)
+    assert flasher.flash(prj, "COM_TEST", lambda line: None) == (detected == "16MB")
+    assert calls == (["probe", "write"] if detected == "16MB" else ["probe"])

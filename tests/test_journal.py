@@ -32,6 +32,7 @@ def window(monkeypatch, tmp_path):
     monkeypatch.setattr(flasher.esptool, "main", lambda argv: 0)
     # Крошечные данные имитируют передачу. Структура проверяется в test_factory.
     monkeypatch.setattr("flasher.factory.required_bytes", lambda *args: 4)
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: 16 << 20)
     w = ui.MainWindow()
     w.chk_wifi.setChecked(False)
     w.txt_wifi_pass.setText("test-Secret-42")
@@ -503,3 +504,12 @@ def test_partial_list_label(window):
     w._on_fetch_done([w._release])
     assert "неполный" in w.lbl_firmware.text()
     assert "последняя" not in w.cbo_version.currentText()
+
+
+@pytest.mark.parametrize("size,enabled", [(0, False), (-1, False), (True, False), (1, True)])
+def test_install_requires_positive_size(window, size, enabled):
+    w, _ = window
+    name = w.cbo_project.currentData().factory_asset_name
+    asset = FirmwareAsset(name, "", size, "a" * 64)
+    w._on_fetch_done([FirmwareRelease("test", (asset,), "")])
+    assert w.btn_install.isEnabled() == enabled

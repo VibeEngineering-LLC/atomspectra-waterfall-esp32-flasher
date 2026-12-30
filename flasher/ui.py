@@ -493,7 +493,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.cbo_version.clear()
         self._partial_list = bool(self._fetch_worker and self._fetch_worker.skipped)
         for i, rel in enumerate(releases_list):
-            label = rel.tag + (" (последняя)" if i == 0 and not self._partial_list else "")
+            label = rel.tag + (" (последняя доступная)" if i == 0 and not self._partial_list else "")
             self.cbo_version.addItem(label, rel)
         self.cbo_version.setCurrentIndex(0)
         self.cbo_version.blockSignals(False)

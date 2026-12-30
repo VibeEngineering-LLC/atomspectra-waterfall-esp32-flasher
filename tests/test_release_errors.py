@@ -53,6 +53,7 @@ def test_no_erase_on_bad_segment(tmp_path, monkeypatch, data):
 
 
 def test_cleanup_warning_preserves_flash_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: 16 << 20)
     monkeypatch.setattr("flasher.factory.required_bytes", lambda *a: 4)
     image = tmp_path / "test.bin"
     image.write_bytes(b"test")
@@ -175,6 +176,7 @@ def test_same_size_unsigned_cache_is_not_reused(tmp_path, monkeypatch):
 ])
 @pytest.mark.parametrize("extra", [0, 1])
 def test_update_capacity(key, offset, limit, extra, tmp_path, monkeypatch):
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: 16 << 20)
     image = tmp_path / "image.bin"
     image.write_bytes(bytes(limit + extra))
     prj = replace(projects.PROJECT_REGISTRY[key], segments=(projects.FlashSegment(offset, image),))
@@ -219,6 +221,7 @@ def test_full_reset_capacity(tmp_path, monkeypatch, size, detected, commands):
 
 
 def test_cleanup_stat_denied_after_write(tmp_path, monkeypatch):
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: 16 << 20)
     monkeypatch.setattr("flasher.factory.required_bytes", lambda *a: 4)
     image = tmp_path / "temporary.bin"
     image.write_bytes(b"test")
