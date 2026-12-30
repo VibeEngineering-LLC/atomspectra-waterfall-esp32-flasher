@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import re
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from typing import Callable
@@ -86,6 +87,24 @@ def _erase_argv(project: Project, port: str, baud: int) -> list[str]:
             "--before", project.before, "--after", "no_reset", "erase_flash"]
 
 
+def _flash_capacity(project: Project, port: str, baud: int, log: LogCB) -> int:
+    # esptool 4.12.0 cmds.detect_flash_id. Не доверять запасному размеру
+    # write_flash, если идентификатор микросхемы не распознан.
+    sizes = []
+
+    def capture(line: str) -> None:
+        log(line)
+        match = re.fullmatch(r"Detected flash size: ([0-9]+)(MB|KB)", line.strip())
+        if match:
+            sizes.append(int(match[1]) * (1 << (20 if match[2] == "MB" else 10)))
+
+    argv = _erase_argv(project, port, baud)[:-1] + ["flash_id"]
+    log(f"[esptool] {' '.join(argv)}")
+    if not _run_esptool(argv, capture) or len(sizes) != 1:
+        return 0
+    return sizes[0]
+
+
 def erase(project: Project, port: str, log: LogCB, baud: int = 460800) -> bool:
     argv = _erase_argv(project, port, baud)
     log(f"[esptool] {' '.join(argv)}")
@@ -134,7 +153,15 @@ def _flash_impl(project: Project, port: str, log: LogCB, baud: int,
             log("[ОШИБКА] Размер или контрольная сумма образа не совпадает. Запись отменена.")
             return False
         end = ((seg.offset + size + sector_size - 1) // sector_size) * sector_size
+    fixed = 0 if project.flash_size == "detect" else int(project.flash_size.removesuffix("MB")) << 20
+    if fixed and end > fixed:
+        log("[ОШИБКА] Образ выходит за пределы памяти выбранной платы. Запись отменена.")
+        return False
     if erase_first:
+        capacity = _flash_capacity(project, port, min(baud, 460800), log)
+        if not capacity or end > capacity or (fixed and fixed != capacity):
+            log("[ОШИБКА] Не удалось подтвердить подходящую ёмкость памяти. Стирание отменено.")
+            return False
         if phase is not None:
             phase("erase")
         log("[flasher] полный сброс: стираю всю flash-память (~30-60с)…")

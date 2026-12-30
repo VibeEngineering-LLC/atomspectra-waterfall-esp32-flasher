@@ -57,6 +57,9 @@ def test_baud_md5_and_next_attempt(window, monkeypatch, baud):
     calls = []
 
     def simulate(argv):
+        if "flash_id" in argv:
+            print("Detected flash size: 16MB")
+            return 0
         calls.append(int(argv[argv.index("--baud") + 1]))
         if "write_flash" in argv:
             print("File  md5: abc")
@@ -105,7 +108,7 @@ def test_unavailable_folder(window, monkeypatch, tmp_path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "mock.bin"))
     install(w)
     assert not w.btn_log.isEnabled() and "Скопируйте" in w.txt_log.toPlainText()
-    assert "Плата прошита" in messages[-1]
+    assert "Плата прошита" in messages[-1] and "Скопируйте" in messages[-1]
 
 
 def test_disk_full(window, monkeypatch):
@@ -277,6 +280,9 @@ def test_erase_result_and_progress_recovery(window, monkeypatch, erase_ok):
     calls = []
 
     def simulate(argv):
+        if "flash_id" in argv:
+            print("Detected flash size: 16MB")
+            return 0
         calls.append(argv)
         return 0 if erase_ok and "erase_flash" in argv else 2
 
@@ -337,3 +343,19 @@ def test_delayed_old_fetch_stops_between_requests(window, monkeypatch):
         assert worker.wait(3000)
     ui.QApplication.processEvents()
     assert calls == [1] and not messages and w.close()
+
+
+def test_wifi_opt_out_across_profiles(window):
+    w, _ = window
+    w.chk_wifi.setChecked(False)
+    w.cbo_project.setCurrentIndex(next(i for i, p in enumerate(w._projects)
+                                       if p.supports_esphome_wifi))
+    project = w.cbo_project.currentData()
+    image = FirmwareAsset(project.factory_asset_name, "", 4, None)
+    key = FirmwareAsset(project.esphome_wifi_key_asset, "", 4, None)
+    for assets in ((image, key), (image,), (image, key)):
+        w._on_fetch_done([FirmwareRelease("test", assets, "")])
+        assert not w.chk_wifi.isChecked()
+        assert w.chk_wifi.isEnabled() == (key in assets)
+    w.cbo_project.setCurrentIndex(0)
+    assert not w.chk_wifi.isChecked()

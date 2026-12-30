@@ -140,6 +140,7 @@ def test_segment_boundary_before_erase(tmp_path, monkeypatch, size, offset, ok):
         projects.FlashSegment(offset, settings), projects.FlashSegment(0, image)))
     run = MagicMock(return_value=True)
     monkeypatch.setattr(flasher, "_run_esptool", run)
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: 16 << 20)
     assert flasher.flash(prj, "COM_TEST", lambda line: None, erase_first=True) is ok
     assert run.call_count == (2 if ok else 0)
 
@@ -186,3 +187,29 @@ def test_release_asset_digest():
     item = dict(name="image.bin", size=4, browser_download_url="https://example.invalid",
                 digest="sha256:" + digest)
     assert updater._parse_release(dict(tag_name="v1", assets=[item])).assets[0].sha256 == digest
+
+
+@pytest.mark.parametrize("size,detected,commands", [
+    (16 << 20, "16MB", ["flash_id", "erase_flash", "write_flash"]),
+    ((16 << 20) + 1, "16MB", []),
+    (1024, "8MB", ["flash_id"]),
+    (1024, "Unknown", ["flash_id"]),
+])
+def test_full_reset_capacity(tmp_path, monkeypatch, size, detected, commands):
+    image = tmp_path / "app.bin"
+    image.write_bytes(bytes(size))
+    project = projects.PROJECT_REGISTRY["atomspectra-waveshare-s3-eth"]
+    prj = replace(project, segments=project.resolve(image))
+    seen = []
+
+    def simulate(argv):
+        cmd = next(x for x in argv if x in ("flash_id", "erase_flash", "write_flash"))
+        seen.append(cmd)
+        assert ("--no-stub" in argv) == (cmd == "write_flash")
+        if cmd == "flash_id":
+            print("Detected flash size:", detected)
+        return 0
+
+    monkeypatch.setattr(flasher.esptool, "main", simulate)
+    result = flasher.flash(prj, "COM_TEST", lambda line: None, erase_first=True)
+    assert seen == commands and result == ("write_flash" in commands)

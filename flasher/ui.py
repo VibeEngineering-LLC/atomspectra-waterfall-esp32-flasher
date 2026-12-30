@@ -214,6 +214,8 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         self.chk_wifi = QCheckBox("Записать домашнюю сеть в плату (без настройки с телефона)")
         self.chk_wifi.setChecked(True)
+        self._wifi_requested = True
+        self.chk_wifi.toggled.connect(self._remember_wifi_choice)
         row.addWidget(self.chk_wifi)
         row.addWidget(QLabel("Сеть:"))
         self.txt_wifi_ssid = QLineEdit()
@@ -295,15 +297,20 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         return next((a for a in self._release.assets
                      if a.name == prj.esphome_wifi_key_asset), None)
 
+    def _remember_wifi_choice(self, checked: bool) -> None:
+        self._wifi_requested = checked
+
+    def _show_wifi_choice(self, available: bool) -> None:
+        previous = self.chk_wifi.blockSignals(True)
+        self.chk_wifi.setChecked(available and self._wifi_requested)
+        self.chk_wifi.blockSignals(previous)
+
     def _refresh_wifi_availability(self) -> None:
         prj: Project | None = self.cbo_project.currentData()
         if prj is None or not prj.supports_esphome_wifi:
             return
         have = self._esphome_key_asset(prj) is not None
-        if have and not self.chk_wifi.isEnabled():
-            self.chk_wifi.setChecked(True)
-        if not have:
-            self.chk_wifi.setChecked(False)
+        self._show_wifi_choice(have)
         for w in (self.chk_wifi, self.txt_wifi_ssid, self.txt_wifi_pass):
             w.setEnabled(have)
         show = (not have) and self._release is not None
@@ -437,6 +444,8 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.lbl_wifi_hint.setVisible(False)
         if prj.supports_esphome_wifi:
             self._refresh_wifi_availability()
+        else:
+            self._show_wifi_choice(True)
         # #RADEX-186 шаг Б: режим обновления есть только у проектов с отдельным
         # файлом приложения в релизе; у ESPHome-прошивок его нет.
         self.chk_update.setVisible(prj.supports_update)
@@ -732,14 +741,16 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
                 show = QMessageBox.warning if self._cleanup_warning else QMessageBox.information
                 show(self, "Установка", f"Плата прошита.\n{note}\n\n{hint}")
                 return
-            self._finish_log()
-            self._restore_controls()
             steps = (self._active_project.next_steps or "").strip()
             if steps:
                 self._log("")
                 for line in steps.splitlines():
                     self._log(line)
             body = "Плата прошита.\n\n" + (steps if steps else "")
+            hint = self._finish_log()
+            self._restore_controls()
+            if self._journal.failed:
+                body += "\n\n" + hint
             QMessageBox.information(self, "Установка", body.rstrip())
         else:
             self.progress.setValue(0)
