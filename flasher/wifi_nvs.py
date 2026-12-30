@@ -9,6 +9,13 @@ class WifiNvsError(Exception):
     """Ошибка при создании образа NVS для Wi-Fi."""
 
 
+class SettingsCleanupError(WifiNvsError):
+    """Временный файл настроек мог остаться на диске."""
+
+
+CLEANUP_WARNING = "[cleanup] Не удалось удалить временные файлы настроек. Они могут содержать пароль Wi-Fi."
+
+
 def build_wifi_nvs_image(
     ssid: str,
     password: str,

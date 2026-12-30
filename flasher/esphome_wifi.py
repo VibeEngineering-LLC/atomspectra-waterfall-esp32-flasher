@@ -16,7 +16,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 
 from esp_idf_nvs_partition_gen.nvs_partition_gen import generate
-from flasher.wifi_nvs import WifiNvsError
+from flasher.wifi_nvs import SettingsCleanupError, WifiNvsError
 
 _MAC_RE = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 
@@ -83,6 +83,7 @@ def build_esphome_nvs(entries: dict[int, bytes], size: int = 0x5000) -> pathlib.
     tmp_dir = tempfile.mkdtemp(prefix="esphome_nvs_")
     csv_path = pathlib.Path(tmp_dir) / "nvs.csv"
     bin_path = pathlib.Path(tmp_dir) / "esphome_nvs.bin"
+    from .wifi_flash import wipe_file
 
     try:
         with open(csv_path, "w", newline="", encoding="utf-8") as f:
@@ -102,17 +103,23 @@ def build_esphome_nvs(entries: dict[int, bytes], size: int = 0x5000) -> pathlib.
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             try:
                 generate(args)
-            except Exception as e:
-                raise WifiNvsError(f"не удалось создать образ NVS: {e}") from e
+            except (Exception, SystemExit) as e:
+                raise WifiNvsError("не удалось создать образ NVS") from e
 
         if not bin_path.exists():
             raise WifiNvsError("Не удалось создать файл NVS")
         actual = bin_path.stat().st_size
         if actual != size:
             raise WifiNvsError(f"Размер NVS-файла {actual} не соответствует ожидаемому {size}")
-        return bin_path
-    finally:
-        csv_path.unlink(missing_ok=True)
+        if not wipe_file(csv_path):
+            raise SettingsCleanupError("не удалось очистить временные данные NVS")
+    except BaseException:
+        csv_ok = wipe_file(csv_path)
+        bin_ok = wipe_file(bin_path)
+        if not csv_ok or not bin_ok:
+            raise SettingsCleanupError("не удалось очистить временные данные NVS") from None
+        raise
+    return bin_path
 
 
 def esphome_nvs_entries(wifi: tuple[str, str] | None, wifi_key: int | None,
@@ -126,6 +133,8 @@ def esphome_nvs_entries(wifi: tuple[str, str] | None, wifi_key: int | None,
         if mac_key is None:
             raise WifiNvsError("проект не поддерживает запись MAC")
         _check_key(mac_key)
+        if mac_key in entries:
+            raise WifiNvsError("совпадают ключи Wi-Fi и MAC")
         entries[mac_key] = pack_mac_blob(mac)
     return entries
 

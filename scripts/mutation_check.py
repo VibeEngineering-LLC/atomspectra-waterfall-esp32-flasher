@@ -1,30 +1,33 @@
 import sys; sys.stdout.reconfigure(encoding="utf-8")
 import os
+import shutil
+import tempfile
 import subprocess
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+SOURCE = Path(__file__).resolve().parent.parent
+ROOT = SOURCE
 
 MUTATIONS = [
-    ("password_in_log", "flasher/wifi_flash.py", "будет записана в плату\")", "будет записана в плату {password}\")", 1),
-    ("bin_not_deleted", "flasher/flasher.py", "        wipe_secret_segments(project.segments)", "        pass", 1),
+    ("password_in_log", "flasher/wifi_flash.py", 'log("[wifi] настройки сети будут записаны в плату")', 'log(f"[wifi] {password}")', 1),
+    ("bin_not_deleted", "flasher/flasher.py", "        if not wipe_secret_segments(project.segments):", "        if False:", 2),
     ("splice_wrong_offset", "flasher/wifi_flash.py", "f.seek(offset)", "f.seek(offset + 0x1000)", 1),
     ("unver_not_written", "flasher/wifi_nvs.py", "_gen.write_entry(nvs, key, \"data\", \"u8\", str(value))", "pass", 1),
     ("esphome_release_passes_filter", "flasher/updater.py", "if any(a.name == asset_name for a in release.assets):", "if True:", 1),
     ("idf_app_asset_dropped", "flasher/projects.py", "app_asset_name=\"atomfast_gw.bin\",", "app_asset_name=\"\",", 1),
     ("nvs_not_spliced_overlap_returns", "flasher/wifi_flash.py", "if seg_start < nvs_end and seg_end > nvs_start:", "if False:", 5),
-    ("radex_usb_takes_ble_image", "flasher/projects.py", "factory_asset_name=\"firmware-usb.factory.bin\",", "factory_asset_name=\"firmware.factory.bin\",", 7),
+    ("radex_usb_takes_ble_image", "flasher/projects.py", "factory_asset_name=\"firmware-usb.factory.bin\",", "factory_asset_name=\"firmware.factory.bin\",", 22),
     ("radex_no_ota_data_segment", "flasher/projects.py", "*(FlashSegment(offset, path) for", "*(None for", 2),
     ("radex_ota_data_wrong_offset", "flasher/projects.py", "*(FlashSegment(offset, path) for", "*(FlashSegment(offset + 0x1000, path) for", 2),
     ("sums_star_not_stripped", "flasher/updater.py", "\\s+\\*?(.+?)", "\\s+(.+?)", 5),
-    ("sums_guard_off", "flasher/selection.py", "if project.sums_asset_name and not asset.sha256:", "if False:", 4),
-    ("erase_warning_off", "flasher/ui.py", "if self.chk_erase.isChecked() and prj.erase_warning:", "if False:", 2),
+    ("sums_guard_off", "flasher/selection.py", "if project.sums_asset_name and not asset.sha256:", "if False:", 5),
+    ("erase_warning_off", "flasher/ui.py", "if not want_update and warning:", "if False:", 6),
 ]
 
 
 def run_pytest():
     """Запускает pytest и возвращает список упавших тестов."""
-    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": str(ROOT)}
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": str(ROOT)}
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=no", "-rf", "tests"],
         cwd=ROOT,
@@ -53,6 +56,13 @@ def run_pytest():
 
 
 def main():
+    global ROOT
+    workspace = SOURCE / "build"
+    workspace.mkdir(exist_ok=True)
+    ROOT = Path(tempfile.mkdtemp(prefix="mutation-", dir=workspace))
+    print(f"Копия для проверки: {ROOT}")
+    for folder in ("flasher", "tests"):
+        shutil.copytree(SOURCE / folder, ROOT / folder, ignore=shutil.ignore_patterns("__pycache__"))
     # Базовый запуск: должно быть 0 упавших тестов
     baseline_failed = run_pytest()
     if len(baseline_failed) > 0:
@@ -93,9 +103,6 @@ def main():
             failed_tests = run_pytest()
             n_failed = len(failed_tests)
 
-            # Восстанавливаем оригинальный файл
-            file_path.write_bytes(original_bytes[file_path])
-
             # Выводим результат
             status = "OK" if n_failed == expected else "НЕ ТО"
             print(f"{name}: упало тестов {n_failed} (ожидалось {expected}) -> {status}")
@@ -106,13 +113,9 @@ def main():
                 ok_count += 1
 
         except Exception as e:
-            # В случае ошибки восстанавливаем файл и считаем как провал
-            try:
-                file_path.write_bytes(original_bytes[file_path])
-            except Exception:
-                pass
             print(f"ERROR {name}: {e}")
-            continue
+        finally:
+            file_path.write_bytes(original_bytes[file_path])
 
     # Проверяем, что все файлы восстановлены
     all_restored = True

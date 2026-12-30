@@ -13,7 +13,6 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all
 
 ROOT = Path(SPECPATH).resolve()
-FIRMWARE = ROOT / "firmware" / "atomspectra-waterfall-esp32"
 ICON = ROOT / "assets" / "icon.ico"
 
 # Версия читается из flasher/__init__.py напрямую (regex, не импорт) — spec-контекст
@@ -25,11 +24,7 @@ if not _m:
 APP_VERSION = _m.group(1)
 EXE_NAME = f"atomspectra-waterfall-esp32-flasher-{APP_VERSION}"
 
-_datas = []
-for p in FIRMWARE.iterdir():
-    if p.is_file():
-        _datas.append((str(p), "firmware/atomspectra-waterfall-esp32"))
-
+# Каждый профиль загружает образ из своего релиза после выбора версии.
 _esp_datas, _esp_bin, _esp_hidden = collect_all("esptool")
 # #RADEX-186: генератор образа NVS (запись домашней сети в плату при прошивке).
 _nvs_datas, _nvs_bin, _nvs_hidden = collect_all("esp_idf_nvs_partition_gen")
@@ -86,7 +81,7 @@ a = Analysis(
     ["run_flasher.py"],
     pathex=[str(ROOT)],
     binaries=_esp_bin + _nvs_bin + _qt_bin,
-    datas=_datas + _esp_datas + _nvs_datas + _qt_datas,
+    datas=_esp_datas + _nvs_datas + _qt_datas,
     hiddenimports=_esp_hidden + _nvs_hidden + _qt_hidden,
     hookspath=[],
     runtime_hooks=[],

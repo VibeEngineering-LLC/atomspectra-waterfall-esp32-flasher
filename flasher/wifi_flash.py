@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 from .projects import FlashSegment, Project
-from .wifi_nvs import WifiNvsError, build_wifi_nvs_image
+from .wifi_nvs import CLEANUP_WARNING, SettingsCleanupError, WifiNvsError, build_wifi_nvs_image
 
 SECRET_DIR_PREFIXES = ("wifi_nvs_", "esphome_nvs_")
 
@@ -35,7 +35,8 @@ def splice_region(src: Path, offset: int, data: bytes) -> Path:
             f.write(data)
             f.flush()
     except Exception:
-        shutil.rmtree(d, ignore_errors=True)
+        if not wipe_file(dst):
+            raise SettingsCleanupError(CLEANUP_WARNING) from None
         raise
 
     return dst
@@ -74,13 +75,15 @@ def wipe_file(path: Path) -> bool:
     return not path.exists()
 
 
-def wipe_secret_segments(segments) -> None:
+def wipe_secret_segments(segments) -> bool:
     """
     Удаляет все сегменты, помеченные как секретные.
     """
+    ok = True
     for seg in segments:
-        if seg.secret:
-            wipe_file(seg.path)
+        if seg.secret and not wipe_file(seg.path):
+            ok = False
+    return ok
 
 
 def apply_wifi_nvs(segments: tuple[FlashSegment, ...], nvs_offset: int, image: bytes) -> tuple[FlashSegment, ...]:
@@ -114,8 +117,12 @@ def apply_wifi_nvs(segments: tuple[FlashSegment, ...], nvs_offset: int, image: b
         # Полностью содержит NVS?
         if seg_start <= nvs_start and seg_end >= nvs_end:
             # Заменяем сегмент
+            from .updater import _verify_sha
+            if ((seg.expected_size is not None and seg_size != seg.expected_size)
+                    or not _verify_sha(seg.path, seg.expected_sha256)):
+                raise WifiNvsError("изменился исходный образ")
             new_path = splice_region(seg.path, nvs_offset - seg.offset, image)
-            new_seg = FlashSegment(seg.offset, new_path, True)
+            new_seg = FlashSegment(seg.offset, new_path, True, seg_size)
             
             # Создаём новый кортеж с заменой
             new_segments = list(segments)
@@ -134,10 +141,11 @@ def apply_wifi_nvs(segments: tuple[FlashSegment, ...], nvs_offset: int, image: b
         with open(nvs_path, "wb") as f:
             f.write(image)
     except Exception:
-        shutil.rmtree(d, ignore_errors=True)
+        if not wipe_file(nvs_path):
+            raise SettingsCleanupError(CLEANUP_WARNING) from None
         raise
 
-    new_seg = FlashSegment(nvs_offset, nvs_path, True)
+    new_seg = FlashSegment(nvs_offset, nvs_path, True, len(image))
     return segments + (new_seg,)
 
 
@@ -156,9 +164,12 @@ def prepare_wifi_nvs(prj: Project, ssid: str, password: str, log) -> Project:
     try:
         image = build_wifi_nvs_image(ssid, password, prj.wifi_nvs_size, prj.wifi_nvs_extra_u8)
         segs = apply_wifi_nvs(prj.segments, prj.wifi_nvs_offset, image)
+    except SettingsCleanupError:
+        log(CLEANUP_WARNING)
+        return prj
     except (WifiNvsError, OSError) as e:
-        log(f"[wifi] не записываю сеть: {type(e).__name__}: {e}" if isinstance(e, OSError) else f"[wifi] не записываю сеть: {e}")
+        log(f"[wifi] не записываю сеть ({type(e).__name__}). Проверьте параметры Wi-Fi и доступ к временной папке.")
         return prj
 
-    log(f"[wifi] сеть '{ssid}' будет записана в плату")
+    log("[wifi] настройки сети будут записаны в плату")
     return dataclasses.replace(prj, segments=segs)

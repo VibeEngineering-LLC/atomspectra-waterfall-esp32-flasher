@@ -13,6 +13,7 @@ except ImportError:
 
 from .projects import Project
 from .wifi_flash import wipe_secret_segments
+from .wifi_nvs import CLEANUP_WARNING
 
 LogCB = Callable[[str], None]
 
@@ -99,21 +100,34 @@ def flash(project: Project, port: str, log: LogCB, baud: int = 921600,
     try:
         return _flash_impl(project, port, log, baud, erase_first, phase)
     finally:
-        wipe_secret_segments(project.segments)
+        if not wipe_secret_segments(project.segments):
+            log(CLEANUP_WARNING)
 
 
 def _flash_impl(project: Project, port: str, log: LogCB, baud: int,
                 erase_first: bool, phase: LogCB | None) -> bool:
+    from .updater import _verify_sha
+    if not project.segments:
+        log("[ОШИБКА] Нет данных для записи")
+        return False
     for seg in project.segments:
         if not seg.path.is_file():
             log(f"[ОШИБКА] нет файла: {seg.path}")
+            return False
+        size = seg.path.stat().st_size
+        if (size == 0 or (seg.expected_size is not None and size != seg.expected_size)
+                or not _verify_sha(seg.path, seg.expected_sha256)):
+            log("[ОШИБКА] Размер или контрольная сумма образа не совпадает. Запись отменена.")
             return False
     if erase_first:
         if phase is not None:
             phase("erase")
         log("[flasher] полный сброс: стираю всю flash-память (~30-60с)…")
-        if not erase(project, port, log, baud=460800):
+        if not erase(project, port, log, baud=min(baud, 460800)):
             return False
+        if phase is not None:
+            phase("erased")
+        log("[flasher] Полный сброс завершён.")
     if phase is not None:
         phase("write")
     argv = _build_argv(project, port, baud)

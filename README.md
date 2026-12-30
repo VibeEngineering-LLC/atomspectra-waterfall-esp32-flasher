@@ -1,6 +1,12 @@
 # AtomSpectra Flasher для Windows
 
-**[Скачать 0.8.1 для Windows x64](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.1/atomspectra-waterfall-esp32-flasher-0.8.1.exe)** · [Описание выпуска](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/tag/v0.8.1) · [SHA-256](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.1/SHA256SUMS.txt) · [Изменения](CHANGELOG.md)
+> **Unofficial project.** Not affiliated with, endorsed, sponsored or approved by the manufacturers of the devices, boards and software mentioned here.
+> Product and company names belong to their owners; used here only to identify compatibility.
+>
+> **Неофициальный проект.** Не связан с изготовителями упомянутых здесь приборов, плат и программ и не одобрен, не спонсирован ими.
+> Названия принадлежат их владельцам и используются только для указания совместимости.
+
+**[Скачать 0.8.2 для Windows x64](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.2/atomspectra-waterfall-esp32-flasher-0.8.2.exe)** · [Описание выпуска](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/tag/v0.8.2) · [SHA-256](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.2/SHA256SUMS.txt) · [Изменения](CHANGELOG.md)
 
 Программа устанавливает прошивки на платы ESP32 через USB. Вы выбираете проект, версию и COM-порт. Прошивальщик находит подходящий образ в GitHub Releases и записывает его на плату. Для готового EXE устанавливать Python не требуется.
 
@@ -14,7 +20,7 @@
 4. В поле **COM-порт** выберите порт подключённой платы. Кнопка **Обновить** перечитывает список портов.
 5. Проверьте режим записи и нажмите **Установить**. Оставьте плату подключённой до сообщения о завершении.
 
-> **Полный сброс перед прошивкой** стирает всю внутреннюю Flash, включая историю и настройки. Даже без полного сброса заводской образ может перезаписать настройки сети. Доступность режима **Обновление: сохранить настройки** зависит от проекта.
+> **Полный сброс перед прошивкой** стирает всю внутреннюю Flash, включая историю и настройки. Даже без полного сброса заводской образ может перезаписать настройки сети. Доступность режима **Обновление: сохранить настройки** зависит от проекта. Эти режимы исключают друг друга. Для полного сброса всегда требуется отдельное подтверждение.
 
 ## «Водопад» на Waveshare ESP32-S3-ETH
 
@@ -87,6 +93,16 @@ USB-OTG (подробности — в README прошивки). Порядок 
 (список релизов, загрузка, проверка суммы, запись NVS, esptool) выполнена из скрипта без окна на плате
 с релизом v0.1.0-e16g.
 
+## Журнал установки и проверка MD5
+
+После подтверждения установки прошивальщик создаёт отдельный файл в `%LOCALAPPDATA%\atomspectra-flasher\logs`. После завершения попытки нажмите **Открыть журнал**. Файлы предыдущих попыток остаются в папке.
+
+В нижнем поле окна сохраняется весь журнал текущей попытки. Если запись файла недоступна, щёлкните по тексту и нажмите **Ctrl+A**, затем **Ctrl+C**. Скопируйте журнал до начала следующей установки или закрытия программы.
+
+Пароль Wi-Fi в журнал не записывается. Перед пересылкой проверьте файл. В нём могут быть локальные пути, IP и MAC-адрес платы.
+
+При несовпадении MD5 данные на плате отличаются от отправленных. Проверьте питание и кабель USB. Для повторной попытки в поле **Скорость, бод** можно сменить 921600 на 460800, 230400 или 115200. Полный сброс стирает данные платы. Прошивальщик не включает его автоматически.
+
 ## Если установка не начинается
 
 - **Нет COM-порта.** Проверьте кабель, разъём и драйвер USB вашей платы. Отключите и подключите плату, чтобы определить её порт. Закройте другие программы, которые могут его занимать.
@@ -97,7 +113,7 @@ USB-OTG (подробности — в README прошивки). Порядок 
 
 ## Сборка из исходников
 
-Для сборки 0.8.1 использовался Python 3.12.3 x64. Выполните команды в PowerShell из корня репозитория.
+Для сборок 0.8.1 и 0.8.2 используются Python 3.12.3 x64 и один список зависимостей. Выполните команды в PowerShell из корня репозитория.
 
 ```powershell
 python -m venv .venv
@@ -109,12 +125,6 @@ python -m PyInstaller --noconfirm --clean atomspectra-waterfall-esp32-flasher.sp
 ```
 
 Готовый файл появится в `dist`. Версия берётся из [flasher/__init__.py](flasher/__init__.py).
-
-> **Unofficial project.** Not affiliated with, endorsed, sponsored or approved by the manufacturers of the devices, boards and software mentioned here.
-> Product and company names belong to their owners; used here only to identify compatibility.
->
-> **Неофициальный проект.** Не связан с изготовителями упомянутых здесь приборов, плат и программ и не одобрен, не спонсирован ими.
-> Названия принадлежат их владельцам и используются только для указания совместимости.
 
 ## Отказ от ответственности
 

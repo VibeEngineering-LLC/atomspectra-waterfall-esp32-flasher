@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import Qt, QSettings, QThread, Signal
-from PySide6.QtGui import QCloseEvent, QFont
+from PySide6.QtCore import Qt, QSettings, QThread, Signal, QUrl
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QFont
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QHBoxLayout,
                                QLabel, QLineEdit, QMainWindow, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton,
@@ -13,12 +13,13 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QHBoxLayout,
 _PROGRESS_RE = re.compile(r"\((\d{1,3})\s*%\)")
 
 from . import __version__
+from .journal import Journal
 from .ports import list_candidates, pick_default
 from .esphome_nvs_ui import EsphomeNvsMixin
-from .projects import Project, all_projects
+from .projects import Project, all_projects, RADEX_ERASE_WARNING
 from .selection import SelectionError, build_segments, select_assets
 from .worker import FlashWorker, RebootWorker
-from .updater import (FirmwareRelease, NetworkError, ReleaseNotFoundError,
+from .updater import (FirmwareRelease, NetworkError, ReleaseFormatError, ReleaseNotFoundError,
                       fetch_releases, fetch_text_asset,
                       get_cached_or_download)
 
@@ -26,7 +27,7 @@ from .updater import (FirmwareRelease, NetworkError, ReleaseNotFoundError,
 class FetchWorker(QThread):
     """Фоновый поток: GET списка релизов с GitHub API."""
     done = Signal(object)   # list[FirmwareRelease], новые первыми
-    error = Signal(str)
+    error = Signal(str, str)
 
     def __init__(self, owner_repo: str, asset_name: str, sums_asset: str = "") -> None:
         super().__init__()
@@ -38,8 +39,52 @@ class FetchWorker(QThread):
         try:
             releases = fetch_releases(self._owner_repo, self._asset_name, self._sums_asset)
             self.done.emit(releases)
-        except (NetworkError, ReleaseNotFoundError) as e:
-            self.error.emit(str(e))
+        except ReleaseNotFoundError as e:
+            self.error.emit(str(e), "missing")
+        except ReleaseFormatError as e:
+            self.error.emit(str(e), "format")
+        except NetworkError as e:
+            self.error.emit(str(e), "network")
+        except Exception as e:
+            self.error.emit(str(e), "format")
+
+
+class DownloadWorker(QThread):
+    log = Signal(str)
+    progress = Signal(object, object)
+    ready = Signal(object)
+    error = Signal(str)
+
+    def __init__(self, project, tag, assets, update, key_asset):
+        super().__init__()
+        self.project, self.tag, self.assets = project, tag, assets
+        self.update, self.key_asset = update, key_asset
+
+    def run(self):
+        import dataclasses
+        try:
+            paths = []
+            for asset in self.assets:
+                self.log.emit(f"=== Загрузка {asset.name} ({self.tag}) ===")
+                paths.append(get_cached_or_download(
+                    self.project.github_repo, self.tag, asset, progress_cb=self.progress.emit))
+            segments = build_segments(self.project, tuple(paths), self.update)
+            by_path = dict(zip(paths, self.assets, strict=True))
+            checked = tuple(dataclasses.replace(s, expected_size=by_path[s.path].size,
+                                                 expected_sha256=by_path[s.path].sha256)
+                            for s in segments)
+            project = dataclasses.replace(self.project, segments=checked)
+        except Exception as exc:
+            self.error.emit(str(exc))
+            return
+        key = None
+        if self.key_asset is not None:
+            try:
+                from .esphome_wifi import parse_pref_key
+                key = parse_pref_key(fetch_text_asset(self.key_asset))
+            except Exception:
+                self.log.emit("[wifi] Не удалось загрузить ключ настроек Wi-Fi.")
+        self.ready.emit((project, key))
 
 
 class MainWindow(EsphomeNvsMixin, QMainWindow):
@@ -48,11 +93,18 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.setWindowTitle(f"AtomSpectra Waterfall Flasher {__version__}")
         self.resize(720, 460)
         self._worker: FlashWorker | None = None
+        self._journal = Journal()
+        self._md5_mismatch = False
         self._reboot_worker: RebootWorker | None = None
         self._active_project: Project | None = None
         self._projects: list[Project] = all_projects()
         self._release: FirmwareRelease | None = None
         self._fetch_worker: FetchWorker | None = None
+        self._threads = set()
+        self._busy = False
+        self._release_key = None
+        self._update_mode = False
+        self._settings_failed = False
         cw = QWidget()
         self.setCentralWidget(cw)
         root = QVBoxLayout(cw)
@@ -95,7 +147,12 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         row.addWidget(QLabel("COM-порт:"))
         self.cbo_port = QComboBox()
         row.addWidget(self.cbo_port, 1)
-        btn = QPushButton("Обновить")
+        row.addWidget(QLabel("Скорость, бод:"))
+        self.cbo_baud = QComboBox()
+        for baud in (921600, 460800, 230400, 115200):
+            self.cbo_baud.addItem(str(baud), baud)
+        row.addWidget(self.cbo_baud)
+        btn = self.btn_refresh = QPushButton("Обновить")
         btn.clicked.connect(self._refresh_ports)
         row.addWidget(btn)
         root.addLayout(row)
@@ -113,8 +170,10 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         # релизе есть отдельный файл приложения, здесь появляется выбор.
         self.chk_update = QCheckBox(
             "Обновление: сохранить настройки "
-            "(шить только приложение, сеть и прибор останутся)")
+            "(сеть и параметры прибора останутся)")
         self.chk_update.setChecked(False)
+        self.chk_erase.toggled.connect(lambda on: on and self.chk_update.setChecked(False))
+        self.chk_update.toggled.connect(lambda on: on and self.chk_erase.setChecked(False))
         self.chk_update.setVisible(False)
         row.addWidget(self.chk_update)
         row.addStretch(1)
@@ -220,9 +279,12 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         try:
             from .wifi_flash import prepare_wifi_nvs
         except Exception as e:
+            self._settings_failed = True
             self._log(f"[wifi] генератор NVS недоступен, сеть не записываю: {e}")
             return prj
-        return prepare_wifi_nvs(prj, ssid, password, self._log)
+        result = prepare_wifi_nvs(prj, ssid, password, self._log)
+        self._settings_failed = result is prj
+        return result
 
     def _esphome_key_asset(self, prj: Project) -> object | None:
         if not prj.supports_esphome_wifi or self._release is None:
@@ -257,6 +319,10 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.btn_install.setFont(f)
         self.btn_install.clicked.connect(self._on_install)
         row.addWidget(self.btn_install, 1)
+        self.btn_log = QPushButton("Открыть журнал")
+        self.btn_log.setEnabled(False)
+        self.btn_log.clicked.connect(self._open_log)
+        row.addWidget(self.btn_log)
         root.addLayout(row)
 
     def _build_row_progress(self, root: QVBoxLayout) -> None:
@@ -270,14 +336,39 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
     def _build_log(self, root: QVBoxLayout) -> None:
         self.txt_log = QPlainTextEdit()
         self.txt_log.setReadOnly(True)
-        self.txt_log.setMaximumBlockCount(5000)
+        # Файл может отказать на последней строке. В окне нужна вся попытка.
+        self.txt_log.setMaximumBlockCount(0)
         mono = QFont("Consolas", 9)
         mono.setStyleHint(QFont.Monospace)
         self.txt_log.setFont(mono)
         root.addWidget(self.txt_log, 1)
 
+    def _open_log(self) -> None:
+        path = self._journal.path
+        if not path or not path.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            QMessageBox.warning(self, "Журнал", f"Не удалось открыть файл {path}.\n"
+                                "Скопируйте текст из нижнего поля (Ctrl+A, Ctrl+C).")
+
+    def _finish_log(self) -> str:
+        self._journal.close()
+        if self._journal.failed:
+            self.btn_log.setEnabled(False)
+            self.txt_log.appendPlainText("Журнал сохранён не полностью. Скопируйте текст из окна.")
+            return "Скопируйте журнал из нижнего поля (Ctrl+A, Ctrl+C)."
+        return f"Нажмите «Открыть журнал».\n{self._journal.path}"
+
+    def _redact(self, s: str) -> str:
+        password = self.txt_wifi_pass.text()
+        return s.replace(password, "[скрыто]") if password else s
+
     def _log(self, s: str) -> None:
+        if s.startswith("[cleanup]"):
+            self._cleanup_warning = s
+        if s.startswith("[ОШИБКА esptool]") and "MD5 of file does not match data in flash!" in s:
+            self._md5_mismatch = True
+        s = self._redact(s)
         self.txt_log.appendPlainText(s)
+        self._journal.append(s)
         m = _PROGRESS_RE.search(s)
         if m:
             v = int(m.group(1))
@@ -303,16 +394,35 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
                     break
         self._log(f"[ports] показано: {shown} (всего {len(items)})")
 
+    def _start_thread(self, thread):
+        # Qt может доставить результат до полного завершения run().
+        self._threads.add(thread)
+        thread.finished.connect(self._thread_finished)
+        thread.start()
+
+    def _thread_finished(self):
+        thread = self.sender()
+        if thread in self._threads:
+            thread.wait()
+            self._threads.remove(thread)
+            if thread is self._fetch_worker:
+                self._fetch_worker = None
+            thread.deleteLater()
+
     def _on_project_changed(self, _index: int = 0) -> None:
         prj: Project | None = self.cbo_project.currentData()
         if prj is None:
             return
         self._release = None
+        self._release_key = None
+        self._fetch_worker = None
+        self.chk_erase.setChecked(False)
+        self.chk_update.setChecked(False)
         self.cbo_version.blockSignals(True)
         self.cbo_version.clear()
         self.cbo_version.blockSignals(False)
         self.cbo_version.setEnabled(False)
-        self.btn_install.setEnabled(True)
+        self.btn_install.setEnabled(False)
         self.row_reboot.setVisible(bool(prj.pre_flash_http_reboot))
         self.row_wifi.setVisible(
             prj.wifi_nvs_offset is not None or prj.supports_esphome_wifi)
@@ -336,24 +446,24 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             self.lbl_firmware.setText("-")
             return
         self.lbl_firmware.setText("загрузка...")
-        if self._fetch_worker is not None:
-            # Отцепляем сигналы: если wait не дождётся, отставший done/error
-            # старого воркера не должен перезаписать результаты нового проекта
-            self._fetch_worker.done.disconnect()
-            self._fetch_worker.error.disconnect()
-            if self._fetch_worker.isRunning():
-                self._fetch_worker.quit()
-                self._fetch_worker.wait(1000)
         self._fetch_worker = FetchWorker(prj.github_repo, prj.factory_asset_name,
                                     prj.sums_asset_name)
+        self._fetch_worker.project_key = prj.key
         self._fetch_worker.done.connect(self._on_fetch_done)
         self._fetch_worker.error.connect(self._on_fetch_error)
-        self._fetch_worker.start()
+        self._start_thread(self._fetch_worker)
+
+    def _current_fetch(self):
+        worker = self.sender()
+        return worker is None or (worker is self._fetch_worker and
+                                  worker.project_key == self.cbo_project.currentData().key)
 
     def _on_fetch_done(self, releases: object) -> None:
+        if not self._current_fetch():
+            return
         releases_list: list[FirmwareRelease] = releases  # type: ignore[assignment]
         if not releases_list:
-            self._on_fetch_error("пустой список релизов")
+            self._on_fetch_error("пустой список релизов", "missing")
             return
         self.cbo_version.blockSignals(True)
         self.cbo_version.clear()
@@ -363,6 +473,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.cbo_version.setCurrentIndex(0)
         self.cbo_version.blockSignals(False)
         self.cbo_version.setEnabled(True)
+        self._release_key = self.cbo_project.currentData().key
         self._release = releases_list[0]
         self._refresh_wifi_availability()
         self.lbl_firmware.setText(f"релизов: {len(releases_list)}")
@@ -374,18 +485,28 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             self._release = rel
             self._refresh_wifi_availability()
 
-    def _on_fetch_error(self, msg: str) -> None:
+    def _on_fetch_error(self, msg: str, kind: str) -> None:
+        if not self._current_fetch():
+            return
+        self._release_key = None
         self._release = None
         self._refresh_wifi_availability()
-        self.lbl_firmware.setText("нет соединения")
-        self._log(f"[fetch] ошибка: {msg}")
-        QMessageBox.critical(
-            self, "Нет соединения",
-            "Нет соединения с GitHub. Проверьте интернет-подключение.\n"
-            "Прошивка недоступна без сети.")
+        title, hint = {
+            "missing": ("Нет подходящего выпуска", "Проверьте проект и наличие файлов и контрольных сумм в выпуске."),
+            "format": ("Ошибка данных", "Не удалось прочитать данные выпуска GitHub."),
+            "network": ("Ошибка доступа к GitHub", "Проверьте подключение и доступ к GitHub."),
+        }[kind]
+        self.lbl_firmware.setText(title)
+        self._log(f"[fetch] {title}: {msg}")
         self.btn_install.setEnabled(False)
+        QMessageBox.critical(self, title, hint)
 
     def _on_install(self) -> None:
+        if self._busy:
+            return
+        if self.chk_update.isChecked() and self.chk_erase.isChecked():
+            QMessageBox.warning(self, "Установка", "Выберите один режим записи.")
+            return
         self.btn_install.setEnabled(False)
         pi = self.cbo_port.currentData()
         prj: Project | None = self.cbo_project.currentData()
@@ -405,7 +526,8 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             if r != QMessageBox.Yes:
                 self.btn_install.setEnabled(True)
                 return
-        if self._release is None:
+        if (self._release is None or self._release_key != prj.key
+                or self._release != self.cbo_version.currentData()):
             self.btn_install.setEnabled(True)
             QMessageBox.critical(self, "Установка",
                                  "Прошивка не загружена. Проверьте соединение.")
@@ -431,7 +553,19 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             return
         # erase_flash стирает весь чип, включая разделы данных - только после явного «да».
         erase = self.chk_erase.isChecked()
-        warning = prj.erase_warning if erase else prj.factory_warning
+        warning = (prj.erase_warning or RADEX_ERASE_WARNING) if erase else prj.factory_warning
+        if not want_update:
+            from .nvs_warnings import nvs_warning_lines, needs_empty_password_confirm
+            ssid = self.txt_wifi_ssid.text().strip()
+            wifi = (prj.supports_esphome_wifi or prj.wifi_nvs_offset is not None) and self.chk_wifi.isChecked() and bool(ssid)
+            mac = prj.supports_esphome_mac and bool(self.txt_mac.text().strip())
+            notices = []
+            if (prj.supports_esphome_wifi and wifi) or mac:
+                notices.extend(line.removeprefix("[nvs] ") for line in nvs_warning_lines(wifi, mac))
+            if needs_empty_password_confirm(ssid, self.txt_wifi_pass.text(), wifi):
+                notices.append("Пароль Wi-Fi пуст. Продолжайте только для открытой сети.")
+            if notices:
+                warning = "\n\n".join(notices + [warning or "Продолжить?"])
         if not want_update and warning:
             title = "Полный сброс" if erase else "Установка полного образа"
             r = QMessageBox.question(self, title, warning,
@@ -443,6 +577,21 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self._start_flash(prj, pi.device, assets)
 
     def _start_flash(self, prj: Project, port: str, assets: tuple) -> None:
+        self._busy = True
+        self._cleanup_warning = ""
+        self._erased = False
+        self.progress.setRange(0, 100)
+        self.btn_refresh.setEnabled(False)
+        self._settings_failed = False
+        self.row_mac.setEnabled(False)
+        self.txt_log.clear()
+        self._journal.begin()
+        self._md5_mismatch = False
+        self.btn_log.setEnabled(False)
+        self.btn_log.setToolTip("")
+        self.cbo_baud.setEnabled(False)
+        self.row_wifi.setEnabled(False)
+        self._log(f"AtomSpectra Waterfall Flasher {__version__} • {self.cbo_baud.currentData()} бод")
         self.cbo_project.setEnabled(False)
         self.cbo_version.setEnabled(False)
         self.cbo_port.setEnabled(False)
@@ -452,40 +601,47 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.progress.setValue(0)
         self.progress.setFormat("прошивка…")
         erase = self.chk_erase.isChecked()
-        mode = "полный сброс + прошивка" if erase else "прошивка"
+        mode = "полный сброс + прошивка" if erase else (
+            "обновление" if self._update_mode else "установка полного образа")
         self._log(f"=== {mode.capitalize()} «{prj.title}» на {port} ===")
-        import dataclasses as _dc
         self.progress.setFormat("загрузка прошивки...")
-        tag = self._release.tag if self._release else "?"
-        paths = []
+        self._target = (port, erase)
+        key_asset = (self._esphome_key_asset(prj)
+                     if not self._update_mode and self.chk_wifi.isChecked()
+                     and self.txt_wifi_ssid.text().strip() else None)
+        job = DownloadWorker(prj, self._release.tag, assets, self._update_mode, key_asset)
+        job.log.connect(self._log)
+        job.progress.connect(self._on_download_progress)
+        job.ready.connect(self._download_ready)
+        job.error.connect(self._prepare_error)
+        self._start_thread(job)
+
+    def _prepare_error(self, message):
+        if self._cleanup_warning:
+            message += "\n" + self._cleanup_warning
+        self._log(f"[подготовка] ошибка: {message}")
+        self.progress.setFormat("ошибка подготовки")
+        hint = self._finish_log()
+        self._restore_controls()
+        QMessageBox.critical(self, "Установка", f"Не удалось подготовить прошивку.\n{self._redact(message)}\n\n{hint}")
+
+    def _download_ready(self, result):
+        prj, self._downloaded_key = result
         try:
-            for asset in assets:
-                self._log(f"=== Загрузка {asset.name} ({tag}) ===")
-                paths.append(get_cached_or_download(
-                    prj.github_repo,
-                    tag,
-                    asset,  # type: ignore[arg-type]
-                    progress_cb=self._on_download_progress,
-                ))
-        except Exception as e:
-            self._log(f"[download] ошибка: {e}")
-            self.progress.setFormat("ошибка загрузки")
-            self.btn_install.setEnabled(True)
-            self.cbo_project.setEnabled(True)
-            self.cbo_version.setEnabled(True)
-            self.cbo_port.setEnabled(True)
-            self.chk_erase.setEnabled(True)
-            self.chk_update.setEnabled(True)
-            self.row_reboot.setEnabled(True)
-            QMessageBox.critical(self, "Загрузка", f"Не удалось загрузить прошивку:\n{e}")
+            self._active_project = self._wifi_nvs_segment(prj)
+        except (Exception, SystemExit) as exc:
+            self._prepare_error(f"Не удалось подготовить настройки ({type(exc).__name__})")
             return
-        # #RADEX-186 шаг Б: в режиме обновления пишутся приложение и дополнительные
-        # файлы из update_extra_assets (у Radex - ota_data_initial.bin), разделы
-        # данных (nvs, storage) заливка не трогает.
-        prj = _dc.replace(prj, segments=build_segments(prj, tuple(paths), getattr(self, "_update_mode", False)))
-        prj = self._wifi_nvs_segment(prj)
-        self._active_project = prj
-        self._maybe_network_reboot(prj, port, erase)
+        if self._settings_failed:
+            from .wifi_flash import wipe_secret_segments
+            from .wifi_nvs import CLEANUP_WARNING
+            if not wipe_secret_segments(self._active_project.segments):
+                self._log(CLEANUP_WARNING)
+            self._active_project = None
+            self._prepare_error("Настройки не подготовлены. Стирание и запись не начинались. "
+                                "Проверьте параметры или отключите запись настроек.")
+            return
+        self._maybe_network_reboot(self._active_project, *self._target)
 
     def _maybe_network_reboot(self, prj: Project, port: str, erase: bool) -> None:
         ip = self.txt_ip.text().strip() if prj.pre_flash_http_reboot else ""
@@ -501,9 +657,8 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self._log(f"=== Сетевой ребут платы {ip} перед прошивкой ===")
         self._reboot_worker = RebootWorker(ip)
         self._reboot_worker.log.connect(self._log)
-        self._reboot_worker.done.connect(
-            lambda ok, p=prj, prt=port, er=erase: self._on_reboot_done(ok, p, prt, er))
-        self._reboot_worker.start()
+        self._reboot_worker.done.connect(self._on_reboot_done)
+        self._start_thread(self._reboot_worker)
 
     def _on_download_progress(self, done: int, total: int) -> None:
         if total > 0:
@@ -515,31 +670,35 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         if kind == "erase":
             self.progress.setRange(0, 0)
             self.progress.setFormat("стирание…")
+        elif kind == "erased":
+            self._erased = True
         elif kind == "write":
             self.progress.setRange(0, 100)
             self.progress.setValue(0)
             self.progress.setFormat("прошивка…")
 
-    def _on_reboot_done(self, ok: bool, prj: Project, port: str, erase: bool) -> None:
-        # Best-effort: независимо от ok (плата ответила или нет) прошивку
-        # продолжаем — при неудаче лог уже объяснил причину и что дальше
-        # будет аппаратный сброс.
-        if self._reboot_worker is not None:
-            self._reboot_worker.deleteLater()
-            self._reboot_worker = None
+    def _on_reboot_done(self, ok: bool) -> None:
+        self._reboot_worker = None
         self.progress.setRange(0, 100)
-        self._launch_flash_worker(prj, port, erase)
+        self._launch_flash_worker(self._active_project, *self._target)
 
     def _launch_flash_worker(self, prj: Project, port: str, erase: bool) -> None:
         self.progress.setValue(0)
         self.progress.setFormat("прошивка...")
-        self._worker = FlashWorker(prj, port, erase_first=erase)
+        self._worker = FlashWorker(prj, port, baud=self.cbo_baud.currentData(), erase_first=erase)
         self._worker.log.connect(self._log)
         self._worker.phase.connect(self._on_phase)
         self._worker.done.connect(self._on_done)
-        self._worker.start()
+        self._start_thread(self._worker)
 
-    def _on_done(self, ok: bool) -> None:
+    def _restore_controls(self) -> None:
+        self._busy = False
+        self.btn_refresh.setEnabled(True)
+        self.row_mac.setEnabled(True)
+        self.cbo_baud.setEnabled(True)
+        self.row_wifi.setEnabled(True)
+        self.btn_log.setEnabled(self._journal.path is not None and not self._journal.failed)
+        self.btn_log.setToolTip(str(self._journal.path or ""))
         self.btn_install.setEnabled(True)
         self.cbo_project.setEnabled(True)
         self.cbo_version.setEnabled(True)
@@ -547,13 +706,27 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.chk_erase.setEnabled(True)
         self.chk_update.setEnabled(True)
         self.row_reboot.setEnabled(True)
-        if self._worker is not None:
-            self._worker.deleteLater()
-            self._worker = None
+
+    def _on_done(self, ok: bool) -> None:
+        self._worker = None
+        self.progress.setRange(0, 100)
         if ok:
             self.progress.setValue(100)
             self.progress.setFormat("готово")
             self._log("=== Готово. Плата прошита. ===")
+            if self._update_mode or self._cleanup_warning:
+                note = ("Обновление завершено. Новые параметры сети не записывались."
+                        if self._update_mode else "")
+                if self._cleanup_warning:
+                    note = (note + "\n" + self._cleanup_warning).strip()
+                self._log(note)
+                hint = self._finish_log()
+                self._restore_controls()
+                show = QMessageBox.warning if self._cleanup_warning else QMessageBox.information
+                show(self, "Установка", f"Плата прошита.\n{note}\n\n{hint}")
+                return
+            self._finish_log()
+            self._restore_controls()
             steps = (self._active_project.next_steps or "").strip()
             if steps:
                 self._log("")
@@ -562,29 +735,31 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             body = "Плата прошита.\n\n" + (steps if steps else "")
             QMessageBox.information(self, "Установка", body.rstrip())
         else:
+            self.progress.setValue(0)
             self.progress.setFormat("ошибка")
-            self._log("=== Ошибка при прошивке. См. лог. ===")
-            QMessageBox.critical(self, "Установка",
-                                 "Ошибка при прошивке. См. лог.")
+            message = "Ошибка при прошивке."
+            if self._md5_mismatch:
+                message = ("Проверка MD5 не пройдена. Данные во флеш-памяти отличаются "
+                           "от отправленных. Установка не подтверждена.\n"
+                           "Проверьте питание и USB-кабель.")
+                if self.cbo_baud.currentData() > 115200:
+                    message += " При повторной попытке выберите меньшую скорость."
+                if not self._erased:
+                    message += "\nПолный сброс сотрёт настройки платы."
+            if self._erased:
+                message += ("\nПамять уже стёрта. Прошивальщик не может восстановить прежние данные. "
+                            "Повторите установку полного образа.")
+            if self._cleanup_warning:
+                message += "\n" + self._cleanup_warning
+            self._log(message)
+            hint = self._finish_log()
+            self._restore_controls()
+            QMessageBox.critical(self, "Установка", f"{message}\n\n{hint}")
 
     def closeEvent(self, e: QCloseEvent) -> None:
-        if self._reboot_worker is not None and self._reboot_worker.isRunning():
-            self._reboot_worker.wait(5000)
-        if self._worker is not None and self._worker.isRunning():
-            r = QMessageBox.question(
-                self, "Выход",
-                "Прошивка ещё идёт.\n"
-                "Прервать сейчас — плата может остаться с битой прошивкой.\n"
-                "Всё равно выйти?")
-            if r != QMessageBox.Yes:
-                e.ignore()
-                return
-            self._worker.wait(5000)
-        if self._fetch_worker is not None:
-            self._fetch_worker.done.disconnect()
-            self._fetch_worker.error.disconnect()
-            if self._fetch_worker.isRunning():
-                self._fetch_worker.quit()
-                self._fetch_worker.wait(2000)
+        if self._busy or any(t.isRunning() for t in self._threads):
+            e.ignore()
+            self.statusBar().showMessage("Дождитесь завершения операции перед выходом.", 5000)
+            return
         super().closeEvent(e)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import dataclasses as _dc
 from PySide6.QtCore import QSettings
 from .projects import FlashSegment, Project
+from .wifi_nvs import CLEANUP_WARNING, SettingsCleanupError
 from .updater import fetch_text_asset
 
 
@@ -30,25 +31,39 @@ class EsphomeNvsMixin:
             wifi = (ssid, self.txt_wifi_pass.text())
             QSettings("VibeEngineering-LLC", "esp32-flasher").setValue("wifi/last_ssid", ssid)
 
-        wifi_key = self._esphome_wifi_key(prj) if wifi else None
+        wifi_key = None
+        if wifi:
+            wifi_key = (self._downloaded_key if hasattr(self, "_downloaded_key")
+                        else self._esphome_wifi_key(prj))
+            if wifi_key is None:
+                self._settings_failed = True
         mac = self.txt_mac.text().strip() if prj.supports_esphome_mac else ""
 
         try:
             from .esphome_wifi import build_esphome_nvs, esphome_nvs_entries
+            if wifi_key is not None and mac and wifi_key == prj.esphome_mac_pref_key:
+                self._settings_failed = True
+                self._log("[nvs] Совпадают ключи Wi-Fi и MAC. Настройки не записаны.")
+                return prj
             entries = esphome_nvs_entries(wifi, wifi_key, mac, prj.esphome_mac_pref_key)
             if not entries:
                 return prj
             nvs_path = build_esphome_nvs(entries, prj.esphome_nvs_size)
+        except SettingsCleanupError:
+            self._settings_failed = True
+            self._log(CLEANUP_WARNING)
+            return prj
         except Exception as e:
-            self._log(f"[nvs] не записываю настройки: {e}")
+            self._settings_failed = True
+            self._log(f"[nvs] не записываю настройки ({type(e).__name__}). Проверьте данные сети и прибора.")
             return prj
 
         parts = []
         if wifi is not None and wifi_key is not None:
-            parts.append(f"Wi-Fi «{ssid}»")
+            parts.append("Wi-Fi")
         if mac:
             parts.append("MAC прибора")
 
         self._log(f"[nvs] в плату будет записано: {', '.join(parts)} (NVS {hex(prj.esphome_nvs_offset)}, {hex(prj.esphome_nvs_size)})")
 
-        return _dc.replace(prj, segments=prj.segments + (FlashSegment(prj.esphome_nvs_offset, nvs_path, True),))
+        return _dc.replace(prj, segments=prj.segments + (FlashSegment(prj.esphome_nvs_offset, nvs_path, True, prj.esphome_nvs_size),))

@@ -1,0 +1,302 @@
+import os
+import threading
+import hashlib
+from time import monotonic
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import pytest
+
+from flasher import flasher, ui
+from flasher.ports import PortInfo
+from flasher.updater import FirmwareAsset, FirmwareRelease
+
+THREAD_START = ui.QThread.start
+
+
+@pytest.fixture
+def window(monkeypatch, tmp_path):
+    app = ui.QApplication.instance() or ui.QApplication([])
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(ui.FetchWorker, "start", lambda self: None)
+    monkeypatch.setattr(ui.DownloadWorker, "start", ui.DownloadWorker.run)
+    monkeypatch.setattr(ui, "list_candidates", lambda: [PortInfo("COM_TEST", "CH340", True, False)])
+    monkeypatch.setattr(ui.QSettings, "value", lambda *a, **k: "")
+    monkeypatch.setattr(ui.QMessageBox, "question", lambda *a: ui.QMessageBox.Yes)
+    messages = []
+    for name in ("warning", "critical", "information"):
+        monkeypatch.setattr(ui.QMessageBox, name, lambda w, title, msg: messages.append(msg))
+    image = tmp_path / "mock.bin"
+    image.write_bytes(b"test")
+    monkeypatch.setattr(ui, "get_cached_or_download", lambda *a, **k: image)
+    monkeypatch.setattr(flasher.esptool, "main", lambda argv: 0)
+    w = ui.MainWindow()
+    w.chk_wifi.setChecked(False)
+    w.txt_wifi_pass.setText("test-Secret-42")
+    asset = FirmwareAsset("firmware-usb.factory.bin", "", 4, hashlib.sha256(b"test").hexdigest())
+    w._on_fetch_done([FirmwareRelease("test", (asset,), "")])
+    yield w, messages
+    w.close()
+    app.processEvents()
+
+
+def install(w):
+    w.btn_install.click()
+    assert not w.cbo_baud.isEnabled() and not w.row_wifi.isEnabled()
+    assert w._worker.wait(3000)
+    ui.QApplication.processEvents()
+    assert w.cbo_baud.isEnabled() and w.row_wifi.isEnabled()
+
+
+@pytest.mark.parametrize("baud", [921600, 460800, 230400, 115200])
+def test_baud_md5_and_next_attempt(window, monkeypatch, baud):
+    w, messages = window
+    assert w.cbo_baud.currentData() == 921600
+    w.cbo_baud.setCurrentText(str(baud))
+    w.chk_erase.setChecked(True)
+    calls = []
+
+    def simulate(argv):
+        calls.append(int(argv[argv.index("--baud") + 1]))
+        if "write_flash" in argv:
+            print("File  md5: abc")
+            print("Flash md5: def test-Secret-42")
+            raise ValueError("MD5 of file does not match data in flash!")
+
+    monkeypatch.setattr(flasher.esptool, "main", simulate)
+    install(w)
+    assert calls == [min(baud, 460800), baud]
+    first = w._journal.path
+    log = first.read_text(encoding="utf-8")
+    assert "0.8.2" in log and "Flash md5: def" in log and "Проверка MD5" in log
+    assert "test-Secret-42" not in log + w.txt_log.toPlainText()
+    assert "MD5" in messages[-1] and str(first) in messages[-1]
+    assert ("меньшую скорость" in messages[-1]) == (baud > 115200)
+    opened = []
+    monkeypatch.setattr(ui.QDesktopServices, "openUrl", lambda url: opened.append(Path(url.toLocalFile())) or False)
+    w.btn_log.click()
+    assert opened == [first] and "Не удалось открыть" in messages[-1]
+    monkeypatch.setattr(flasher.esptool, "main", lambda argv: 2)
+    w.chk_erase.setChecked(False)
+    install(w)
+    assert "MD5" not in messages[-1]
+    assert first != w._journal.path and first.read_text(encoding="utf-8") == log
+    assert "Flash md5" not in w._journal.path.read_text(encoding="utf-8")
+
+
+def test_success_and_download_error(window, monkeypatch):
+    w, messages = window
+    install(w)
+    assert "Готово" in w._journal.path.read_text(encoding="utf-8")
+    assert w.btn_log.isEnabled()
+
+    def fail(*args, **kwargs):
+        raise OSError("test-Secret-42 offline")
+
+    monkeypatch.setattr(ui, "get_cached_or_download", fail)
+    w.btn_install.click()
+    log = w._journal.path.read_text(encoding="utf-8")
+    assert "offline" in log and "test-Secret-42" not in log + messages[-1]
+    assert w.btn_log.isEnabled() and w.cbo_baud.isEnabled()
+
+
+def test_unavailable_folder(window, monkeypatch, tmp_path):
+    w, messages = window
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "mock.bin"))
+    install(w)
+    assert not w.btn_log.isEnabled() and "Скопируйте" in w.txt_log.toPlainText()
+    assert "Плата прошита" in messages[-1]
+
+
+def test_disk_full(window, monkeypatch):
+    w, messages = window
+
+    class Full:
+        def write(self, line):
+            raise OSError("full")
+
+        def close(self):
+            raise OSError("full")
+
+    monkeypatch.setattr(Path, "open", lambda *a, **kw: Full())
+    monkeypatch.setattr(flasher.esptool, "main", lambda argv: 2)
+    install(w)
+    assert "Скопируйте" in messages[-1] and not w.btn_log.isEnabled()
+
+
+def test_fallback_contains_only_current_attempt(window, monkeypatch, tmp_path):
+    w, _ = window
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "mock.bin"))
+    for marker in ("first-attempt", "second-attempt"):
+        def simulate(argv):
+            print(marker)
+            return 2
+
+        monkeypatch.setattr(flasher.esptool, "main", simulate)
+        install(w)
+        assert w._journal.failed and marker in w.txt_log.toPlainText()
+    text = w.txt_log.toPlainText()
+    assert "first-attempt" not in text
+    assert text.count("AtomSpectra Waterfall Flasher") == 1
+
+
+def test_fallback_retains_all_lines_on_late_disk_failure(window, monkeypatch):
+    w, messages = window
+    lines = [f"block-{i:05d}" for i in range(5010)]
+
+    class LateFailure:
+        def write(self, line):
+            if lines[-1] in line:
+                raise OSError("full")
+
+        def flush(self):
+            pass
+
+        def close(self):
+            pass
+
+    def simulate(argv):
+        print("\n".join(lines))
+        return 2
+
+    monkeypatch.setattr(Path, "open", lambda *a, **kw: LateFailure())
+    monkeypatch.setattr(flasher.esptool, "main", simulate)
+    install(w)
+    assert w._journal.failed and "Скопируйте" in messages[-1]
+    text = w.txt_log.toPlainText()
+    assert text.startswith("AtomSpectra Waterfall Flasher")
+    assert [line for line in text.splitlines() if line.startswith("block-")] == lines
+    assert "Ошибка при прошивке" in text
+
+
+def test_old_fetch_ignored_even_after_return_to_same_profile(window):
+    w, messages = window
+    first = w._fetch_worker
+    release = w._release
+    w.cbo_project.setCurrentIndex(1)
+    w.cbo_project.setCurrentIndex(0)
+    first.done.emit([release])
+    assert w._release is None and not w.btn_install.isEnabled()
+    w._fetch_worker.done.emit([release])
+    first.error.emit("stale", "network")
+    assert not messages and w._release == release
+    w._release_key = "other"
+    w.btn_install.click()
+    assert messages and not w._busy and not w._journal.path
+
+
+def test_conflicting_modes_blocked(window):
+    w, messages = window
+    w.chk_erase.setChecked(True)
+    w.chk_update.setChecked(True)
+    assert not w.chk_erase.isChecked()
+    w.chk_erase.blockSignals(True)
+    w.chk_erase.setChecked(True)
+    w.chk_erase.blockSignals(False)
+    w.btn_install.click()
+    assert "один режим" in messages[-1] and not w._busy
+
+
+def test_background_download_refuses_close(window, monkeypatch, tmp_path):
+    w, messages = window
+    started = threading.Event()
+    resume = threading.Event()
+
+    def download(*args, **kwargs):
+        started.set()
+        assert resume.wait(5)
+        return tmp_path / "mock.bin"
+
+    monkeypatch.setattr(ui, "get_cached_or_download", download)
+    monkeypatch.setattr(ui.DownloadWorker, "start", THREAD_START)
+    w.btn_install.click()
+    try:
+        assert started.wait(3)
+        assert not w.close() and w._busy and not w.btn_refresh.isEnabled()
+    finally:
+        resume.set()
+    deadline = monotonic() + 5
+    while (w._busy or any(t.isRunning() for t in w._threads)) and monotonic() < deadline:
+        ui.QApplication.processEvents()
+    ui.QApplication.processEvents()
+    assert not w._busy and "Плата прошита" in messages[-1]
+    assert not any(isinstance(t, (ui.DownloadWorker, ui.FlashWorker)) for t in w._threads)
+
+
+@pytest.mark.parametrize("erase", [False, True])
+def test_wifi_failure_not_reported_as_success(window, monkeypatch, erase):
+    w, messages = window
+    monkeypatch.setattr(ui.QSettings, "setValue", lambda *a: None)
+    w.chk_wifi.setChecked(True)
+    w.txt_wifi_ssid.setText("x" * 33)
+    w.chk_erase.setChecked(erase)
+    calls = []
+    monkeypatch.setattr(flasher.esptool, "main", lambda argv: calls.append(argv))
+    w.btn_install.click()
+    assert not calls and not w._busy
+    assert "не начинались" in messages[-1] and "уже знает" not in messages[-1]
+    assert "test-Secret-42" not in w._journal.path.read_text(encoding="utf8")
+
+
+def test_fetch_dialog_categories(window, monkeypatch):
+    w, _ = window
+    titles = []
+    monkeypatch.setattr(ui.QMessageBox, "critical", lambda parent, title, msg: titles.append(title))
+    for kind in ("network", "format", "missing"):
+        w._fetch_worker.error.emit("diagnostic-" + kind, kind)
+        assert "diagnostic-" + kind in w.txt_log.toPlainText()
+    assert len(set(titles)) == 3
+
+
+def test_esphome_empty_password_cancel(window, monkeypatch):
+    w, _ = window
+    w.cbo_project.setCurrentIndex(next(i for i, p in enumerate(w._projects)
+                                       if p.supports_esphome_wifi))
+    project = w.cbo_project.currentData()
+    assets = tuple(FirmwareAsset(name, "", 4, None) for name in
+                   (project.factory_asset_name, project.esphome_wifi_key_asset))
+    w._fetch_worker.done.emit([FirmwareRelease("test", assets, "")])
+    w.chk_wifi.setChecked(True)
+    w.txt_wifi_ssid.setText("example")
+    w.txt_wifi_pass.clear()
+    questions = []
+    monkeypatch.setattr(ui.QMessageBox, "question",
+                        lambda parent, title, msg, *args: questions.append(msg) or ui.QMessageBox.No)
+    w.btn_install.click()
+    assert "раздел настроек" in questions[0] and "Пароль Wi-Fi пуст" in questions[0]
+    assert not w._busy and not w._journal.path
+
+@pytest.mark.parametrize("erase_ok", [True, False])
+def test_erase_result_and_progress_recovery(window, monkeypatch, erase_ok):
+    w, messages = window
+    w.chk_erase.setChecked(True)
+    calls = []
+
+    def simulate(argv):
+        calls.append(argv)
+        return 0 if erase_ok and "erase_flash" in argv else 2
+
+    monkeypatch.setattr(flasher.esptool, "main", simulate)
+    install(w)
+    assert len(calls) == (2 if erase_ok else 1)
+    assert ("Память уже стёрта" in messages[-1]) == erase_ok
+    assert w.progress.maximum() == 100 and w.progress.value() == 0
+    w.chk_erase.setChecked(False)
+    install(w)
+    assert "уже стёрта" not in messages[-1]
+
+
+def test_prepare_cleanup_failure(window, monkeypatch):
+    from flasher import wifi_flash
+    w, messages = window
+    monkeypatch.setattr(ui.QSettings, "setValue", lambda *a: None)
+    w.chk_wifi.setChecked(True)
+    w.txt_wifi_ssid.setText("example")
+
+    def fail(*args):
+        raise wifi_flash.SettingsCleanupError("test-Secret-42")
+
+    monkeypatch.setattr(wifi_flash, "apply_wifi_nvs", fail)
+    w.btn_install.click()
+    assert "могут содержать пароль" in messages[-1]
+    assert "test-Secret-42" not in messages[-1] + w.txt_log.toPlainText()

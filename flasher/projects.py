@@ -11,6 +11,8 @@ class FlashSegment:
     # secret=True: файл — временная копия/образ с паролем Wi-Fi; flash() удаляет
     # его (с затиранием) в finally, при любом исходе записи.
     secret: bool = False
+    expected_size: int | None = None
+    expected_sha256: str | None = None
 
 
 @dataclass(frozen=True)

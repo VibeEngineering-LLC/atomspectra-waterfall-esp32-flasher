@@ -3,12 +3,15 @@
 This file lists third-party software delivered in this repository and in the release executable of the flasher. The project's own code is under the licence in [LICENSE](LICENSE); the components below keep their own licences.
 Здесь перечислено стороннее ПО, поставляемое в этом репозитории и в исполняемом файле релиза. Собственный код проекта — по [LICENSE](LICENSE); компоненты ниже сохраняют свои лицензии.
 
-## Flasher 0.8.1 · Windows x64
+## Flasher 0.8.2 · Windows x64
 
-Сборка `atomspectra-waterfall-esp32-flasher-0.8.1.exe` распространяется по [GPL-3.0-or-later](LICENSES/GPL-3.0.txt). Собственный код проекта сохраняет [MIT](LICENSE).
+В 0.8.2 образы прошивки AtomSpectra загружаются отдельно. Сведения об образах ниже относятся к прежним выпускам.
+Version 0.8.2 downloads AtomSpectra firmware separately. The firmware image notices below apply to earlier releases.
+
+Сборка `atomspectra-waterfall-esp32-flasher-0.8.2.exe` распространяется по [GPL-3.0-or-later](LICENSES/GPL-3.0.txt). Собственный код проекта сохраняет [MIT](LICENSE).
 The Windows executable is distributed under GPL-3.0-or-later. The project's own sources remain under MIT.
 
-[Source / Исходники](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/tree/v0.8.1) · [Build environment / Версии пакетов сборки](requirements-build-0.8.1.txt)
+[Source / Исходники](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/tree/v0.8.2) · [Build environment / Версии пакетов сборки](requirements-build-0.8.1.txt)
 
 - [CPython 3.12.3](https://github.com/python/cpython/tree/v3.12.3)
 - [esptool 4.12.0](https://github.com/espressif/esptool/tree/v4.12.0)
@@ -22,11 +25,24 @@ python -m pip install -r requirements-build-0.8.1.txt
 python -m PyInstaller --noconfirm --clean atomspectra-waterfall-esp32-flasher.spec
 ```
 
+### Состав 0.8.2 / Components of 0.8.2
+
+| Назначение / Role | Компоненты / Components |
+| --- | --- |
+| Среда / Runtime | CPython 3.12.3 |
+| Интерфейс / GUI | PySide6 6.11.2, shiboken6 6.11.2, Qt 6.11.2 |
+| Запись / Flashing | esptool 4.12.0, pyserial 3.5, esp_idf_nvs_partition_gen 0.3.0 |
+| Загрузка / Downloads | requests 2.34.2, urllib3 2.7.0, certifi 2026.7.22 |
+| Сборка / Packaging | PyInstaller 6.22.2, pyinstaller-hooks-contrib 2026.7 |
+
+Полный список закреплённых версий среды сборки приведён выше по ссылке Build environment. Образы плат поставляются в отдельных выпусках проектов.
+For pinned build dependencies, see Build environment above. Board images are distributed separately by the firmware projects.
+
 ## Previous audit / Проверка состава версии 0.7.3
 
 Checked against / Проверено по: `atomspectra-waterfall-esp32-flasher-0.7.3.exe` (SHA-256 `0f945715…9617`) and the `firmware/` folder of the repository.
 
-## Licence of the executable / Условия распространения exe
+## 0.7.3 · Licence of the executable / Условия распространения exe
 
 **The build `atomspectra-waterfall-esp32-flasher-0.7.3.exe` as a whole is distributed under the terms of GPL-3.0-or-later** ([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)): it includes esptool (GPL-2.0-or-later) together with Apache-2.0 components and Qt plugins offered under GPL-3.0. The project's own source code stays under [LICENSE](LICENSE) (MIT).
 **Сборка `atomspectra-waterfall-esp32-flasher-0.7.3.exe` в целом распространяется на условиях GPL-3.0-or-later** ([LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)): в неё входят esptool (GPL-2.0-or-later), компоненты под Apache-2.0 и плагины Qt под GPL-3.0. Собственный код проекта остаётся под [LICENSE](LICENSE) (MIT).
@@ -54,7 +70,7 @@ Exe собран PyInstaller в режиме onefile. Исходный код п
 2. Replace PySide6 in the build environment with your modified one / замените PySide6 в окружении сборки на свою.
 3. `python -m PyInstaller --noconfirm --clean atomspectra-waterfall-esp32-flasher.spec`
 
-## Summary / Сводка
+## 0.7.3 · Summary / Сводка
 
 | Component | Version | License |
 |---|---|---|
@@ -117,7 +133,7 @@ Exe собран PyInstaller в режиме onefile. Исходный код п
 | Mesa (`opengl32sw.dll`, shipped with PySide6) | 11.2.2 | MIT (core library), see the Mesa licence page |
 | LLVM (inside `opengl32sw.dll`) | 3.6.2 | University of Illinois/NCSA |
 
-## Included components / Включённые компоненты
+## 0.7.3 · Included components / Включённые компоненты
 
 ### PySide6 (Qt for Python) and Qt libraries
 
@@ -768,13 +784,13 @@ Taken from the `SPDX-License-Identifier` line of one source file of each module 
 Qt for Python and the LGPL modules are used under LGPL-3.0; the GPL-only modules fall under GPL-3.0, the licence of the executable as a whole. Texts / Тексты: [GPL-3.0](LICENSES/GPL-3.0.txt), [LGPL-3.0](LICENSES/LGPL-3.0.txt).
 Qt for Python и модули под LGPL используются по LGPL-3.0; модули «только GPL» идут по GPL-3.0 — лицензии exe в целом.
 
-## Not confirmed / Не подтверждено
+## 0.7.3 · Not confirmed / Не подтверждено
 
 - Third-party code bundled inside the Qt modules and plugins other than the components listed above (for example PDFium in Qt Pdf) / сторонний код внутри модулей и плагинов Qt, кроме названных выше компонентов.
 - `ucrtbase.dll` and `api-ms-win-*` (Microsoft Universal C Runtime): no licence file in the packages. Microsoft documents local deployment of these DLLs as supported, the files being part of the Windows SDK ([Universal CRT deployment](https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment)). The text of the Windows SDK licence terms is not reproduced here and was not checked; the CPython LICENSE has a general section on Microsoft Distributable Code.
   Файла лицензии в пакетах нет. Microsoft описывает поставку этих DLL рядом с приложением как поддерживаемую, файлы входят в Windows SDK. Текст условий лицензии Windows SDK здесь не приведён и не проверялся; общий раздел есть в LICENSE CPython.
 
-## Referenced at run time only / Используются, но не поставляются
+## 0.7.3 · Referenced at run time only / Используются, но не поставляются
 
 The source distribution lists dependencies in `requirements.txt`; they are installed by the user's package manager and keep their own licences.
 Зависимости из `requirements.txt` при запуске из исходников устанавливает менеджер пакетов пользователя; они сохраняют свои лицензии.

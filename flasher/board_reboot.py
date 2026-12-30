@@ -52,13 +52,15 @@ def reboot_before_flash(ip: str, log: LogCB, timeout: float = 5.0) -> bool:
             body = resp.read().decode("utf-8", errors="replace")
 
         data = json.loads(body)
+        if not isinstance(data, dict):
+            raise ValueError("неверный формат ответа платы")
         token = (
             data.get("token")
             or data.get("csrf_token")
             or data.get("csrfToken")
         )
-        if not token:
-            log(f"[reboot] в ответе платы нет поля token: {body[:200]!r}")
+        if not isinstance(token, str) or not token.strip() or not token.isascii() or not token.isprintable():
+            log("[reboot] плата не вернула корректный токен")
             log(_FALLBACK_MSG)
             return False
 
@@ -80,6 +82,6 @@ def reboot_before_flash(ip: str, log: LogCB, timeout: float = 5.0) -> bool:
         return True
 
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
-        log(f"[reboot] ошибка сети ({type(e).__name__}: {e})")
+        log(f"[reboot] ошибка сети ({type(e).__name__})")
         log(_FALLBACK_MSG)
         return False

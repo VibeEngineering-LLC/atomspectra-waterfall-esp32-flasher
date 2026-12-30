@@ -1,0 +1,127 @@
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+import hashlib
+import json
+from dataclasses import replace
+
+from flasher import board_reboot, esphome_wifi, updater, worker
+from flasher import flasher, projects, wifi_flash
+
+
+@pytest.mark.parametrize("cached", [True, False])
+@pytest.mark.parametrize("bad,digest", [(b"", None), (b"abc", None), (b"fail", "1"*64)])
+def test_reject_incomplete_image(tmp_path, monkeypatch, cached, bad, digest):
+    monkeypatch.setattr(updater, "CACHE_BASE", tmp_path)
+    folder = tmp_path / "repo" / "v1"
+    folder.mkdir(parents=True)
+    asset = updater.FirmwareAsset("test.bin", "", 4, digest)
+    if cached:
+        (folder / asset.name).write_bytes(bad)
+    download = MagicMock(side_effect=lambda url, path, size, cb: path.write_bytes(bad))
+    monkeypatch.setattr(updater, "_download", download)
+    with pytest.raises(ValueError):
+        updater.get_cached_or_download("repo", "v1", asset)
+    assert download.call_count == 1
+    assert len(list(folder.iterdir())) == int(cached)
+
+
+def test_replace_truncated_cache_and_reuse(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater, "CACHE_BASE", tmp_path)
+    folder = tmp_path / "repo" / "v1"
+    folder.mkdir(parents=True)
+    (folder / "test.bin").write_bytes(b"old")
+    asset = updater.FirmwareAsset("test.bin", "", 4, None)
+    download = MagicMock(side_effect=lambda url, path, size, cb: path.write_bytes(b"test"))
+    monkeypatch.setattr(updater, "_download", download)
+    for _ in range(2):
+        assert updater.get_cached_or_download("repo", "v1", asset).read_bytes() == b"test"
+    assert download.call_count == 1
+
+
+@pytest.mark.parametrize("data", [b"", b"x", b"fake"])
+def test_no_erase_on_bad_segment(tmp_path, monkeypatch, data):
+    image = tmp_path / "test.bin"
+    image.write_bytes(data)
+    seg = projects.FlashSegment(0, image, False, 4, hashlib.sha256(b"test").hexdigest())
+    run = MagicMock()
+    monkeypatch.setattr(flasher, "_run_esptool", run)
+    prj = replace(projects.all_projects()[0], segments=(seg,))
+    assert not flasher.flash(prj, "COM_TEST", lambda msg: None, erase_first=True)
+    run.assert_not_called()
+
+
+def test_cleanup_warning_preserves_flash_result(tmp_path, monkeypatch):
+    image = tmp_path / "test.bin"
+    image.write_bytes(b"test")
+    seg = projects.FlashSegment(0, image, True)
+    monkeypatch.setattr(flasher, "_run_esptool", lambda *args: True)
+    monkeypatch.setattr(wifi_flash, "wipe_file", lambda path: False)
+    lines = []
+    prj = replace(projects.all_projects()[0], segments=(seg,))
+    assert flasher.flash(prj, "COM_TEST", lines.append)
+    assert lines[-1].startswith("[cleanup]") and "test.bin" not in lines[-1]
+
+
+def test_conflicting_preferences():
+    with pytest.raises(esphome_wifi.WifiNvsError, match="ключи"):
+        esphome_wifi.esphome_nvs_entries(("example", ""), 10, "A0:00:00:00:00:01", 10)
+
+
+@pytest.mark.parametrize("data", [[], None, {}])
+def test_invalid_board_reply(monkeypatch, data):
+    check_rejected_response(monkeypatch, data)
+
+
+@pytest.mark.parametrize("value", [5, None, "", " ", "\r", "\n", "bad\nvalue"])
+def test_invalid_header_value(monkeypatch, value):
+    check_rejected_response(monkeypatch, {"token": value})
+
+
+def check_rejected_response(monkeypatch, data):
+    request = MagicMock()
+    request.return_value.__enter__.return_value.read.return_value = json.dumps(data).encode("utf-8")
+    monkeypatch.setattr(board_reboot.urllib.request, "urlopen", request)
+    results = []
+    job = worker.RebootWorker("example.invalid")
+    job.done.connect(results.append)
+    job.run()
+    assert results == [False] and request.call_count == 1
+
+
+def test_reboot_exception_emits_once(monkeypatch):
+    monkeypatch.setattr(worker, "reboot_before_flash", MagicMock(side_effect=RuntimeError()))
+    results = []
+    job = worker.RebootWorker("example.invalid")
+    job.done.connect(results.append)
+    job.run()
+    assert results == [False]
+
+
+def test_missing_description_and_required_sums(monkeypatch):
+    data = dict(tag_name="v1", body=None, assets=[
+        dict(name=name, size=1, browser_download_url="https://example.invalid")
+        for name in ("factory", "app", "sums")])
+    assert updater._parse_release(data).body == ""
+    data["body"] = "SHA256: app " + "1"*64
+    monkeypatch.setattr(updater, "fetch_text_asset", lambda a: "0"*64 + "  factory")
+    release = updater._apply_sums(updater._parse_release(data), "factory", "sums")
+    assert release.assets[0].sha256 and not release.assets[1].sha256
+    with pytest.raises(ValueError):
+        updater._parse_release(dict(data, body=42))
+
+
+@pytest.mark.parametrize("failure", [SystemExit(1), RuntimeError(), None])
+def test_partial_image_cleanup(tmp_path, monkeypatch, failure):
+    monkeypatch.setattr(esphome_wifi.tempfile, "mkdtemp", lambda **kw: str(tmp_path))
+
+    def partial(args):
+        Path(args.output).write_bytes(b"partial")
+        if failure:
+            raise failure
+
+    monkeypatch.setattr(esphome_wifi, "generate", partial)
+    with pytest.raises(esphome_wifi.WifiNvsError):
+        esphome_wifi.build_esphome_nvs({1: b"test"})
+    assert not list(tmp_path.iterdir())

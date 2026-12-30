@@ -7,3 +7,6 @@ dist/
 *.egg-info/
 *.log
 .pytest_cache/
+/firmware/atomspectra-waterfall-esp32/atomspectra_gw.bin
+/firmware/atomspectra-waterfall-esp32/bootloader.bin
+/firmware/atomspectra-waterfall-esp32/partition-table.bin

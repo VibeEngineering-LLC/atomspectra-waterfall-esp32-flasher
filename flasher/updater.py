@@ -32,6 +32,10 @@ class FirmwareRelease(NamedTuple):
 class NetworkError(Exception):
     pass
 
+class ReleaseFormatError(NetworkError):
+    pass
+
+
 class ReleaseNotFoundError(Exception):
     pass
 
@@ -47,13 +51,21 @@ def _parse_sha_from_body(body: str, filename: str) -> str | None:
 
 
 def _parse_release(data: dict) -> FirmwareRelease:
+    if not isinstance(data, dict) or not isinstance(data.get("assets"), list):
+        raise ValueError("Invalid release")
     tag = data["tag_name"]
-    body = data.get("body", "")
+    body = data.get("body")
+    if body is None:
+        body = ""
+    if not isinstance(tag, str) or not tag or not isinstance(body, str):
+        raise ValueError("Invalid tag or release body")
     assets = []
     for asset in data.get("assets", []):
         name = asset["name"]
         url = asset["browser_download_url"]
         size = asset["size"]
+        if not isinstance(name, str) or not isinstance(url, str) or not isinstance(size, int):
+            raise ValueError("Invalid asset")
         sha256 = _parse_sha_from_body(body, name)
         assets.append(FirmwareAsset(name, url, size, sha256))
     return FirmwareRelease(tag, tuple(assets), body)
@@ -81,7 +93,7 @@ def _apply_sums(release: FirmwareRelease, asset_name: str, sums_name: str) -> Fi
     sums = parse_sha256sums(fetch_text_asset(sums_asset))
     if asset_name not in sums:
         return None
-    assets = tuple(a._replace(sha256=sums.get(a.name, a.sha256)) for a in release.assets)
+    assets = tuple(a._replace(sha256=sums.get(a.name, "")) for a in release.assets)
     return release._replace(assets=assets)
 
 
@@ -109,7 +121,10 @@ def fetch_releases(owner_repo: str, asset_name: str,
 
     releases = []
     try:
-        for data in response.json():
+        records = response.json()
+        if not isinstance(records, list):
+            raise ValueError("Expected a list of releases")
+        for data in records:
             release = _parse_release(data)
             if any(a.name == asset_name for a in release.assets):
                 if sums_asset:
@@ -119,7 +134,7 @@ def fetch_releases(owner_repo: str, asset_name: str,
                 releases.append(release)
     except (ValueError, KeyError, TypeError) as e:
         # ValueError покрывает JSONDecodeError (его подкласс)
-        raise NetworkError(f"Invalid release data from GitHub API: {e}")
+        raise ReleaseFormatError(f"Invalid release data from GitHub API: {e}")
 
     if not releases:
         raise ReleaseNotFoundError(
@@ -133,29 +148,29 @@ def get_cached_or_download(
     asset: FirmwareAsset,
     progress_cb: Callable[[int, int], None] | None = None
 ) -> Path:
+    if type(asset.size) is not int or asset.size <= 0:
+        raise ValueError("В релизе указан неверный размер файла")
     cache_dir = CACHE_BASE / owner_repo.replace("/", "_") / tag
     cache_dir.mkdir(parents=True, exist_ok=True)
     bin_path = cache_dir / asset.name
 
-    if bin_path.exists():
-        # Проверяем SHA
-        if _verify_sha(bin_path, asset.sha256):
-            return bin_path
-        else:
-            # Удаляем старый файл
-            bin_path.unlink()
+    if (bin_path.is_file() and bin_path.stat().st_size == asset.size
+            and _verify_sha(bin_path, asset.sha256)):
+        return bin_path
 
-    # Скачиваем
-    tmp_path = bin_path.with_suffix(".tmp")
+    # Параллельные запуски не должны писать в один промежуточный файл.
+    import tempfile
+    with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False) as temp:
+        tmp_path = Path(temp.name)
     try:
         _download(asset.url, tmp_path, asset.size, progress_cb)
+        if tmp_path.stat().st_size != asset.size:
+            raise ValueError("Размер загруженного файла отличается от указанного в релизе")
         if not _verify_sha(tmp_path, asset.sha256):
             raise ValueError("SHA256 verification failed")
-        shutil.move(tmp_path, bin_path)
-    except Exception:
-        if tmp_path.exists():
-            tmp_path.unlink()
-        raise
+        tmp_path.replace(bin_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
     return bin_path
 

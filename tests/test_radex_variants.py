@@ -117,7 +117,7 @@ def prepare(state, key, release):
             break
     assert idx is not None, f"Project {key!r} not found in combo box"
     cbo.setCurrentIndex(idx)
-    state.w._release = release
+    state.w._on_fetch_done([release])
     state.w.chk_wifi.setChecked(False)
     state.w.chk_erase.setChecked(False)
     state.w.chk_update.setChecked(False)
@@ -149,6 +149,7 @@ def github(monkeypatch):
 
 @pytest.fixture
 def window(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     app = QApplication.instance() or QApplication([])
@@ -156,6 +157,7 @@ def window(monkeypatch, tmp_path):
     state = SimpleNamespace(w=None, dialogs=[], answer=QMessageBox.No, launched=[])
 
     monkeypatch.setattr(ui.FetchWorker, "start", lambda self: None)
+    monkeypatch.setattr(ui.DownloadWorker, "start", ui.DownloadWorker.run)
 
     monkeypatch.setattr(
         ui, "list_candidates", lambda: [PortInfo("COM_TEST", "CH340", True, False)]
@@ -369,8 +371,9 @@ def test_full_erase_yes_flashes_factory(window, key, factory, app):
 
     release = make_release("v1.0", ALL_FILES)
     prepare(window, key, release)
-    window.w.chk_erase.setChecked(True)
     window.w.chk_update.setChecked(True)
+    window.w.chk_erase.setChecked(True)
+    assert not window.w.chk_update.isChecked()
     window.answer = QMessageBox.Yes
     window.w._on_install()
 
@@ -379,7 +382,7 @@ def test_full_erase_yes_flashes_factory(window, key, factory, app):
     assert segments_of(window) == [(0x0, factory)]
 
 
-def test_full_erase_without_warning_for_other_projects(window):
+def test_full_erase_requires_warning_for_other_projects(window):
     from PySide6.QtWidgets import QMessageBox
 
     release = make_release("v1.0", ("firmware.factory.bin",))
@@ -389,7 +392,8 @@ def test_full_erase_without_warning_for_other_projects(window):
     window.w._on_install()
 
     assert len(window.launched) == 1
-    assert window.dialogs == []
+    assert window.dialogs[0][0] == "question"
+    assert "сотрёт" in window.dialogs[0][1]
 
 @pytest.mark.parametrize("erase", [True, False])
 def test_waveshare_confirmation(window, erase):

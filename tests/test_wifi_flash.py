@@ -169,11 +169,11 @@ def test_wipe_zeroes_before_unlink(tmp_secret_dir, monkeypatch):
     assert seen == [b"\x00" * len(content)]
 
 
-def test_prepare_logs_ssid_but_not_password(factory, tmp_secret_dir, capsys):
-    """Проверяет, что SSID логируется, а пароль — нет."""
+def test_prepare_hides_wifi_credentials(factory, tmp_secret_dir, capsys):
+    """В журнале остаётся результат без реквизитов сети."""
     lines = []
     prj = prepare_wifi_nvs(idf_project(factory), SSID, PASS, lines.append)
-    assert any(SSID in l for l in lines)
+    assert lines and all(SSID not in l for l in lines)
     assert all(PASS not in l for l in lines)
     out = capsys.readouterr()
     assert PASS not in out.out

@@ -22,8 +22,12 @@ class FlashWorker(QThread):
         self._erase = erase_first
 
     def run(self) -> None:
-        ok = flash(self._project, self._port, self.log.emit, self._baud,
-                   erase_first=self._erase, phase=self.phase.emit)
+        try:
+            ok = flash(self._project, self._port, self.log.emit, self._baud,
+                       erase_first=self._erase, phase=self.phase.emit)
+        except (Exception, SystemExit) as exc:
+            self.log.emit(f"[flash] ошибка записи ({type(exc).__name__})")
+            ok = False
         self.done.emit(ok)
 
 
@@ -42,5 +46,9 @@ class RebootWorker(QThread):
         self._timeout = timeout
 
     def run(self) -> None:
-        ok = reboot_before_flash(self._ip, self.log.emit, timeout=self._timeout)
+        try:
+            ok = reboot_before_flash(self._ip, self.log.emit, timeout=self._timeout)
+        except Exception as exc:
+            self.log.emit(f"[reboot] сбой ({type(exc).__name__}), продолжаю через USB")
+            ok = False
         self.done.emit(ok)
