@@ -6,19 +6,32 @@ import struct
 from .projects import Project
 
 
-def required_bytes(project: Project, data: bytes) -> int:
+def verify_image(project: Project, data: bytes) -> None:
     from esptool.bin_image import ESP32FirmwareImage, ESP32S3FirmwareImage
 
     image_type = {"esp32": ESP32FirmwareImage, "esp32s3": ESP32S3FirmwareImage}[project.chip]
 
-    def verify_image(start, stop):
-        image = image_type(io.BytesIO(data[start:stop]))
-        if (image.chip_id != image.ROM_LOADER.IMAGE_CHIP_ID or not image.segments
-                or image.checksum != image.calculate_checksum()
-                or (image.append_digest and image.stored_digest != image.calc_digest)):
-            raise ValueError("invalid ESP image")
+    image = image_type(io.BytesIO(data))
+    if (image.chip_id != image.ROM_LOADER.IMAGE_CHIP_ID or not image.segments
+            or image.checksum != image.calculate_checksum()
+            or (image.append_digest and image.stored_digest != image.calc_digest)):
+        raise ValueError("invalid ESP image")
 
-    verify_image(0x1000 if project.chip == "esp32" else 0, 0x8000)
+
+def verify_update(project: Project) -> None:
+    expected = (project.app_offset, *(offset for offset, _ in project.update_extra_assets))
+    if not project.supports_update or tuple(s.offset for s in project.segments) != expected:
+        raise ValueError("unexpected update segments")
+    verify_image(project, project.segments[0].path.read_bytes())
+    for metadata in project.segments[1:]:
+        # Radex выбирает ota_0 сбросом обеих страниц otadata в стёртое состояние.
+        if metadata.path.read_bytes() != bytes([255]) * project.otadata_capacity:
+            raise ValueError("invalid initial OTA data")
+
+
+def required_bytes(project: Project, data: bytes) -> int:
+    boot = 0x1000 if project.chip == "esp32" else 0
+    verify_image(project, data[boot:0x8000])
     table = data[0x8000:0x9000]
     if len(table) != 4096:
         raise ValueError("missing partition table")
@@ -51,7 +64,7 @@ def required_bytes(project: Project, data: bytes) -> int:
     if start % 65536 or (project.app_capacity and
                          (start, length) != (project.app_offset, project.app_capacity)):
         raise ValueError("application layout")
-    verify_image(start, start + length)
+    verify_image(project, data[start:start + length])
     nvs = project.wifi_nvs_offset
     if project.supports_esphome_wifi or project.supports_esphome_mac:
         nvs = project.esphome_nvs_offset

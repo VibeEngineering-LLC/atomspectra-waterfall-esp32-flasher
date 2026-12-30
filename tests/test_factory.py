@@ -124,3 +124,26 @@ def test_update_checks_physical_capacity(merged, tmp_path, monkeypatch, detected
     monkeypatch.setattr(flasher.esptool, "main", tool)
     assert flasher.flash(prj, "COM_TEST", lambda line: None) == (detected == "16MB")
     assert calls == (["probe", "write"] if detected == "16MB" else ["probe"])
+
+
+@pytest.mark.parametrize("case", ["ok", "malformed", "wrong_family", "short_ota", "wrong_ota", "missing"])
+def test_update_contract_before_port(case, merged, tmp_path, monkeypatch):
+    app = bytearray(merged[0x20000:])
+    if case == "malformed":
+        app[0] = 0
+    if case == "wrong_family":
+        app[12] = 0
+    ota = bytes([0 if case == "wrong_ota" else 255]) * (4096 if case == "short_ota" else 8192)
+    segments = []
+    for name, offset, data in [("app", 0x20000, app), ("ota", 0xf000, ota)]:
+        path = tmp_path / name
+        path.write_bytes(data)
+        segments.append(projects.FlashSegment(offset, path, False, len(data), hashlib.sha256(data).hexdigest()))
+    if case == "missing":
+        segments.pop()
+    prj = replace(projects.PROJECT_REGISTRY["radex-usb"], segments=tuple(segments))
+    calls = []
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *a: calls.append("probe") or 16 << 20)
+    monkeypatch.setattr(flasher, "_run_esptool", lambda *a: calls.append("write") or True)
+    assert flasher.flash(prj, "COM_TEST", print) == (case == "ok")
+    assert calls == (["probe", "write"] if case == "ok" else [])

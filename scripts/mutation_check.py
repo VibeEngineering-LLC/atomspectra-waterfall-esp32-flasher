@@ -14,7 +14,7 @@ MUTATIONS = [
     ("splice_wrong_offset", "flasher/wifi_flash.py", "f.seek(offset)", "f.seek(offset + 0x1000)", 1),
     ("unver_not_written", "flasher/wifi_nvs.py", "_gen.write_entry(nvs, key, \"data\", \"u8\", str(value))", "pass", 1),
     ("esphome_release_passes_filter", "flasher/updater.py", "if any(a.name == asset_name for a in release.assets):", "if True:", 1),
-    ("idf_app_asset_dropped", "flasher/projects.py", "app_asset_name=\"atomfast_gw.bin\",", "app_asset_name=\"\",", 1),
+    ("idf_app_asset_dropped", "flasher/projects.py", "app_asset_name=\"atomfast_gw.bin\",", "app_asset_name=\"\",", 4),
     ("nvs_not_spliced_overlap_returns", "flasher/wifi_flash.py", "if seg_start < nvs_end and seg_end > nvs_start:", "if False:", 6),
     ("radex_usb_takes_ble_image", "flasher/projects.py", "factory_asset_name=\"firmware-usb.factory.bin\",", "factory_asset_name=\"firmware.factory.bin\",", 24),
     ("radex_no_ota_data_segment", "flasher/projects.py", "*(FlashSegment(offset, path) for", "*(None for", 2),

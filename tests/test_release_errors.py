@@ -176,6 +176,8 @@ def test_same_size_unsigned_cache_is_not_reused(tmp_path, monkeypatch):
 ])
 @pytest.mark.parametrize("extra", [0, 1])
 def test_update_capacity(key, offset, limit, extra, tmp_path, monkeypatch):
+    # Размер раздела проверяется отдельно от синтаксиса приложения.
+    monkeypatch.setattr("flasher.factory.verify_update", lambda project: None)
     monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: 16 << 20)
     image = tmp_path / "image.bin"
     image.write_bytes(bytes(limit + extra))

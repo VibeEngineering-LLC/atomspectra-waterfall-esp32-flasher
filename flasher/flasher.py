@@ -174,6 +174,13 @@ def _flash_impl(project: Project, port: str, log: LogCB, baud: int,
         if fixed and end > fixed:
             log("[ОШИБКА] Разметка выходит за пределы памяти платы.")
             return False
+    else:
+        from .factory import verify_update
+        try:
+            verify_update(project)
+        except Exception:
+            log("[ОШИБКА] Непригодное приложение или неверные данные OTA. Запись отменена.")
+            return False
     capacity = _flash_capacity(project, port, min(baud, 460800), log)
     if not capacity or end > capacity or (fixed and fixed != capacity):
         log("[ОШИБКА] Не удалось подтвердить подходящую ёмкость памяти. "
