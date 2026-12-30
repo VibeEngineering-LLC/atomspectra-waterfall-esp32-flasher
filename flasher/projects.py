@@ -29,6 +29,7 @@ class Project:
     segments: tuple[FlashSegment, ...]
     next_steps: str = ""
     required_flash: int = 0
+    storage_start: int = 0
 
     # Новые поля
     github_repo: str = ""
@@ -124,6 +125,7 @@ PROJECT_REGISTRY = {
     # otadata (0xf000): без этого плата, обновлявшаяся по сети, осталась бы на ota_1.
     "radex-usb": Project(
         key="radex-usb",
+        storage_start=0x620000,
         required_flash=16 << 20,
         title="Radex Gateway, USB-кабель (основной)",
         chip="esp32s3",
@@ -163,6 +165,7 @@ PROJECT_REGISTRY = {
     ),
     "radex-gateway": Project(
         key="radex-gateway",
+        storage_start=0x620000,
         required_flash=16 << 20,
         title="Radex Gateway, Bluetooth и USB (ESP32-S3 N16R8)",
         chip="esp32s3",

@@ -155,6 +155,9 @@ def _flash_impl(project: Project, port: str, log: LogCB, baud: int,
         end = ((seg.offset + size + sector_size - 1) // sector_size) * sector_size
     fixed = 0 if project.flash_size == "detect" else int(project.flash_size.removesuffix("MB")) << 20
     fixed = project.required_flash or fixed
+    if not erase_first and project.storage_start and end > project.storage_start:
+        log("[ОШИБКА] Образ затрагивает хранилище данных. Запись отменена.")
+        return False
     if fixed and end > fixed:
         log("[ОШИБКА] Образ выходит за пределы памяти выбранной платы. Запись отменена.")
         return False

@@ -113,6 +113,17 @@ def test_unavailable_folder(window, monkeypatch, tmp_path):
     assert "Плата прошита" in messages[-1] and "Скопируйте" in messages[-1]
 
 
+def simulate_log_file(monkeypatch, stream):
+    original = Path.open
+
+    def selective(path, *args, **kwargs):
+        if path.suffix == ".log" and path.parent.name == "logs" and args == ("x",):
+            return stream
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", selective)
+
+
 def test_disk_full(window, monkeypatch):
     w, messages = window
 
@@ -123,9 +134,11 @@ def test_disk_full(window, monkeypatch):
         def close(self):
             raise OSError("full")
 
-    monkeypatch.setattr(Path, "open", lambda *a, **kw: Full())
-    monkeypatch.setattr(flasher.esptool, "main", lambda argv: 2)
+    simulate_log_file(monkeypatch, Full())
+    calls = []
+    monkeypatch.setattr(flasher.esptool, "main", lambda argv: calls.append(argv) or 2)
     install(w)
+    assert len(calls) == 1 and "write_flash" in calls[0]
     assert "Скопируйте" in messages[-1] and not w.btn_log.isEnabled()
 
 
@@ -153,8 +166,13 @@ def test_fallback_retains_all_lines_on_late_disk_failure(window, monkeypatch):
     w, messages = window
     lines = [f"block-{i:05d}" for i in range(5010)]
 
+    attempts = []
+    calls = []
+
     class LateFailure:
         def write(self, line):
+            if line.startswith("block-"):
+                attempts.append(line.strip())
             if lines[-1] in line:
                 raise OSError("full")
 
@@ -165,12 +183,15 @@ def test_fallback_retains_all_lines_on_late_disk_failure(window, monkeypatch):
             pass
 
     def simulate(argv):
+        calls.append(argv)
         print("\n".join(lines))
         return 2
 
-    monkeypatch.setattr(Path, "open", lambda *a, **kw: LateFailure())
+    simulate_log_file(monkeypatch, LateFailure())
     monkeypatch.setattr(flasher.esptool, "main", simulate)
     install(w)
+    assert len(calls) == 1 and "write_flash" in calls[0]
+    assert attempts == lines
     assert w._journal.failed and "Скопируйте" in messages[-1]
     text = w.txt_log.toPlainText()
     assert text.startswith("AtomSpectra Waterfall Flasher")

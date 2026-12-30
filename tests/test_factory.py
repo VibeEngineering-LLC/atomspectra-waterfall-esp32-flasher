@@ -61,3 +61,17 @@ def test_required_flash(key, capacity, tmp_path, monkeypatch):
     monkeypatch.setattr(flasher, "_run_esptool", lambda argv, log: seen.append(argv) or True)
     assert flasher.flash(project, "COM_TEST", print, erase_first=True) == (capacity == 16)
     assert len(seen) == (2 if capacity == 16 else 0)
+
+
+@pytest.mark.parametrize("key", ["radex-usb", "radex-gateway"])
+@pytest.mark.parametrize("extra", [0, 1])
+def test_radex_storage_boundary(merged, tmp_path, monkeypatch, key, extra):
+    path = tmp_path / "radex.bin"
+    data = merged.ljust(0x620000 + extra, bytes([255]))
+    path.write_bytes(data)
+    seg = projects.FlashSegment(0, path, False, len(data), hashlib.sha256(data).hexdigest())
+    project = replace(projects.PROJECT_REGISTRY[key], segments=(seg,))
+    calls = []
+    monkeypatch.setattr(flasher, "_run_esptool", lambda argv, log: calls.append(argv) or True)
+    assert flasher.flash(project, "COM_TEST", print) == (extra == 0)
+    assert len(calls) == 1 - extra
