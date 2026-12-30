@@ -352,6 +352,8 @@ def test_update_without_ota_data_is_refused(window, key, factory, app):
     release = make_release("v1.0", files)
     prepare(window, key, release)
     window.w.chk_update.setChecked(True)
+    assert not window.w.btn_install.isEnabled()
+    assert "ota_data_initial.bin" in window.w.btn_install.toolTip()
     window.w._on_install()
 
     assert window.launched == []
@@ -359,6 +361,8 @@ def test_update_without_ota_data_is_refused(window, key, factory, app):
         verb == "critical" and "ota_data_initial.bin" in text
         for verb, text in window.dialogs
     )
+    assert not window.w.btn_install.isEnabled()
+    window.w.chk_update.setChecked(False)
     assert window.w.btn_install.isEnabled()
 
 

@@ -223,7 +223,7 @@ def test_conflicting_modes_blocked(window):
     w.chk_erase.blockSignals(True)
     w.chk_erase.setChecked(True)
     w.chk_erase.blockSignals(False)
-    w.btn_install.click()
+    w._on_install()
     assert "один режим" in messages[-1] and not w._busy
 
 
@@ -418,3 +418,32 @@ def test_radoneye_esp32_only(window):
                                        if p.key == "radon-gateway"))
     w._on_fetch_done([FirmwareRelease(tag, (), "") for tag in ("v0.1.1", "v0.1.0")])
     assert w.cbo_version.count() == 1 and w._release.tag == "v0.1.0"
+
+
+@pytest.mark.parametrize("erase", [True, False])
+def test_password_without_network(window, erase):
+    w, messages = window
+    w.chk_wifi.setChecked(True)
+    w.chk_erase.setChecked(erase)
+    name = w.cbo_project.currentData().factory_asset_name
+    w._on_fetch_done([FirmwareRelease("test", (FirmwareAsset(name, "", 4, "a" * 64),), "")])
+    w.txt_wifi_ssid.setText("   ")
+    w._on_install()
+    assert "имя сети" in messages[-1] and not w._busy and not w._journal.path
+    assert "test-Secret-42" not in messages[-1]
+
+
+def test_esphome_worker_missing_key(window, monkeypatch):
+    w, messages = window
+    w.cbo_project.setCurrentIndex(next(i for i, p in enumerate(w._projects)
+                                       if p.supports_esphome_wifi))
+    prj = w.cbo_project.currentData()
+    assets = tuple(FirmwareAsset(name, "", 4, None) for name in
+                   (prj.factory_asset_name, prj.esphome_wifi_key_asset))
+    w._on_fetch_done([FirmwareRelease("test", assets, "")])
+    w.chk_wifi.setChecked(True)
+    w.txt_wifi_ssid.setText("example")
+    monkeypatch.setattr(ui.QSettings, "setValue", lambda *a: None)
+    monkeypatch.setattr(ui, "fetch_text_asset", lambda asset: "{}")
+    w.btn_install.click()
+    assert "не начинались" in messages[-1] and not w._busy and not w._worker

@@ -215,3 +215,14 @@ def test_full_reset_capacity(tmp_path, monkeypatch, size, detected, commands):
     monkeypatch.setattr(flasher.esptool, "main", simulate)
     result = flasher.flash(prj, "COM_TEST", lambda line: None, erase_first=True)
     assert seen == commands and result == ("write_flash" in commands)
+
+
+def test_cleanup_stat_denied_after_write(tmp_path, monkeypatch):
+    image = tmp_path / "temporary.bin"
+    image.write_bytes(b"test")
+    project = replace(projects.all_projects()[0], segments=(projects.FlashSegment(0, image, True),))
+    monkeypatch.setattr(flasher, "_run_esptool", lambda *args: True)
+    monkeypatch.setattr(Path, "exists", MagicMock(side_effect=PermissionError()))
+    lines = []
+    assert flasher.flash(project, "COM_TEST", lines.append)
+    assert lines[-1].startswith("[cleanup]")

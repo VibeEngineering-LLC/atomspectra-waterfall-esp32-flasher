@@ -206,6 +206,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.chk_update.setChecked(False)
         self.chk_erase.toggled.connect(lambda on: on and self.chk_update.setChecked(False))
         self.chk_update.toggled.connect(lambda on: on and self.chk_erase.setChecked(False))
+        self.chk_update.toggled.connect(self._refresh_install)
         self.chk_update.setVisible(False)
         row.addWidget(self.chk_update)
         row.addStretch(1)
@@ -428,6 +429,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.cbo_version.blockSignals(False)
         self.cbo_version.setEnabled(False)
         self.btn_install.setEnabled(False)
+        self.btn_install.setToolTip("")
         self.row_reboot.setVisible(bool(prj.pre_flash_http_reboot))
         self.row_wifi.setVisible(
             prj.wifi_nvs_offset is not None or prj.supports_esphome_wifi)
@@ -488,13 +490,32 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self._release = releases_list[0]
         self._refresh_wifi_availability()
         self.lbl_firmware.setText(f"релизов: {len(releases_list)}")
-        self.btn_install.setEnabled(True)
+        self._refresh_install()
+
+    def _refresh_install(self):
+        if self._busy or self._release is None:
+            self.btn_install.setEnabled(False)
+            return
+        project = self.cbo_project.currentData()
+        if not project or project.key != self._release_key:
+            self.btn_install.setEnabled(False)
+            return
+        reason = ""
+        try:
+            select_assets(project, self._release, self.chk_update.isChecked())
+        except SelectionError as exc:
+            reason = str(exc)
+        self.btn_install.setToolTip(reason)
+        self.btn_install.setEnabled(not reason)
+        self.lbl_firmware.setText("Неполный комплект" if reason else f"релизов: {self.cbo_version.count()}")
+        self.lbl_firmware.setToolTip(reason)
 
     def _on_version_changed(self, _index: int = 0) -> None:
         rel = self.cbo_version.currentData()
         if rel is not None:
             self._release = rel
             self._refresh_wifi_availability()
+            self._refresh_install()
 
     def _on_fetch_error(self, msg: str, kind: str) -> None:
         if not self._current_fetch():
@@ -561,7 +582,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         try:
             assets = select_assets(prj, self._release, want_update)
         except SelectionError as e:
-            self.btn_install.setEnabled(True)
+            self._refresh_install()
             QMessageBox.critical(self, "Установка", str(e))
             return
         # erase_flash стирает весь чип, включая разделы данных - только после явного «да».
@@ -572,7 +593,12 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         if not want_update:
             from .nvs_warnings import nvs_warning_lines, needs_empty_password_confirm
             ssid = self.txt_wifi_ssid.text().strip()
-            wifi = (prj.supports_esphome_wifi or prj.wifi_nvs_offset is not None) and self.chk_wifi.isChecked() and bool(ssid)
+            wants_wifi = (prj.supports_esphome_wifi or prj.wifi_nvs_offset is not None) and self.chk_wifi.isChecked()
+            if wants_wifi and self.txt_wifi_pass.text() and not ssid:
+                self._refresh_install()
+                QMessageBox.warning(self, "Wi-Fi", "Введите имя сети или отключите запись Wi-Fi.")
+                return
+            wifi = wants_wifi and bool(ssid)
             mac = prj.supports_esphome_mac and bool(self.txt_mac.text().strip())
             notices = []
             if (prj.supports_esphome_wifi and wifi) or mac:

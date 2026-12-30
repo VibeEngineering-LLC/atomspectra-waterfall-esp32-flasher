@@ -72,7 +72,10 @@ def wipe_file(path: Path) -> bool:
     except Exception:
         pass
 
-    return not path.exists()
+    try:
+        return not path.exists()
+    except OSError:
+        return False
 
 
 def wipe_secret_segments(segments) -> bool:
