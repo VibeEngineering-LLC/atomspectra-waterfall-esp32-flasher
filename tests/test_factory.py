@@ -9,6 +9,23 @@ from esptool.bin_image import ESP32S3FirmwareImage, ImageSegment
 from flasher import factory, flasher, projects
 
 
+# Таблица Radex USB v1.14.6 и BLE v1.14.5. Содержимое приложений синтетическое.
+RADEX_LAYOUT = (
+    (1, 2, 0x9000, 0x6000, b"nvs"),
+    (1, 0, 0xf000, 0x2000, b"otadata"),
+    (1, 1, 0x11000, 0x1000, b"phy_init"),
+    (0, 16, 0x20000, 0x300000, b"ota_0"),
+    (0, 17, 0x320000, 0x300000, b"ota_1"),
+    (1, 130, 0x620000, 0x200000, b"storage"),
+)
+
+
+def radex_table(layout):
+    rows = b"".join(struct.pack("<HBBII16sI", 0x50aa, *row, 0) for row in layout)
+    checksum = hashlib.md5(rows, usedforsecurity=False).digest()
+    return (rows + bytes([235, 235]) + bytes([255]) * 14 + checksum).ljust(4096, bytes([255]))
+
+
 @pytest.fixture
 def merged(tmp_path):
     part = tmp_path / "component.bin"
@@ -17,10 +34,7 @@ def merged(tmp_path):
     image.segments[0].name = "test"
     image.save(str(part))
     raw = part.read_bytes()
-    table = b"".join(struct.pack("<HBBII16sI", 0x50aa, kind, sub, offset, size, b"part", 0)
-                     for kind, sub, offset, size in [(1, 2, 0x9000, 0x6000),
-                                                     (1, 0, 0xf000, 0x2000),
-                                                     (0, 16, 0x20000, 0x300000)])
+    table = radex_table(RADEX_LAYOUT)
     return (raw.ljust(0x8000, b"\xff") + table).ljust(0x20000, b"\xff") + raw
 
 
@@ -84,7 +98,7 @@ def test_wrong_nvs_layout_before_settings(merged, tmp_path, monkeypatch):
     from flasher.updater import FirmwareAsset
     from unittest.mock import MagicMock
     data = bytearray(merged)
-    data[0x8003] = 1
+    data[0x8000:0x9000] = radex_table([(1, 1, 0x9000, 0x6000, b"nvs"), *RADEX_LAYOUT[1:]])
     source = tmp_path / "image.bin"
     source.write_bytes(data)
     asset = FirmwareAsset("image.bin", "", len(data), hashlib.sha256(data).hexdigest())
@@ -147,3 +161,38 @@ def test_update_contract_before_port(case, merged, tmp_path, monkeypatch):
     monkeypatch.setattr(flasher, "_run_esptool", lambda *a: calls.append("write") or True)
     assert flasher.flash(prj, "COM_TEST", print) == (case == "ok")
     assert calls == (["probe", "write"] if case == "ok" else [])
+
+
+@pytest.mark.parametrize("key", ["radex-usb", "radex-gateway"])
+@pytest.mark.parametrize("erase", [False, True])
+@pytest.mark.parametrize("case", ["valid", "factory", "no_second", "duplicate", "shifted",
+                                   "other_ota", "first_page", "second_page"])
+def test_radex_boot_layout(key, erase, case, merged, tmp_path, monkeypatch):
+    data = bytearray(merged)
+    layout = list(RADEX_LAYOUT)
+    if case == "factory":
+        layout[3] = (0, 0, *layout[3][2:])
+    elif case == "no_second":
+        layout.pop(4)
+    elif case == "duplicate":
+        layout[4] = (0, 16, *layout[4][2:])
+    elif case == "shifted":
+        layout[4] = (0, 17, 0x330000, 0x2f0000, b"ota_1")
+    elif case == "other_ota":
+        layout.append((1, 0, 0x12000, 0x2000, b"other"))
+    elif case == "first_page":
+        data[0xf000] = 0
+    elif case == "second_page":
+        data[0x10fff] = 0
+    data[0x8000:0x9000] = radex_table(layout)
+    path = tmp_path / "radex.bin"
+    path.write_bytes(data)
+    segment = projects.FlashSegment(0, path, False, len(data), hashlib.sha256(data).hexdigest())
+    project = replace(projects.PROJECT_REGISTRY[key], segments=(segment,))
+    calls = []
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: calls.append("probe") or 16 << 20)
+    monkeypatch.setattr(flasher, "_run_esptool", lambda argv, log:
+                        calls.append("erase" if "erase_flash" in argv else "write") or True)
+    assert flasher.flash(project, "COM_TEST", print, erase_first=erase) == (case == "valid")
+    expected = ["probe", "erase", "write"] if erase else ["probe", "write"]
+    assert calls == (expected if case == "valid" else [])

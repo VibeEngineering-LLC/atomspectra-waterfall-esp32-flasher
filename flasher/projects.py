@@ -66,6 +66,8 @@ class Project:
     app_offset: int = 0x20000
     app_capacity: int = 0
     otadata_capacity: int = 0
+    # Подтипы последовательных слотов приложения, начиная с app_offset.
+    ota_slot_subtypes: tuple[int, ...] = ()
 
     # Wi-Fi для ESPHome-прошивок: имя ассета релиза с ключом
     # {"esphome_wifi_pref_key": N}, смещение и размер раздела nvs. Пустое имя
@@ -125,6 +127,7 @@ PROJECT_REGISTRY = {
     # otadata (0xf000): без этого плата, обновлявшаяся по сети, осталась бы на ota_1.
     "radex-usb": Project(
         key="radex-usb",
+        ota_slot_subtypes=(0x10, 0x11),
         storage_start=0x620000,
         required_flash=16 << 20,
         title="Radex Gateway, USB-кабель (основной)",
@@ -165,6 +168,7 @@ PROJECT_REGISTRY = {
     ),
     "radex-gateway": Project(
         key="radex-gateway",
+        ota_slot_subtypes=(0x10, 0x11),
         storage_start=0x620000,
         required_flash=16 << 20,
         title="Radex Gateway, Bluetooth и USB (ESP32-S3 N16R8)",

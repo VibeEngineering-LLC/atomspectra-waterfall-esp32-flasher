@@ -18,15 +18,19 @@ def verify_image(project: Project, data: bytes) -> None:
         raise ValueError("invalid ESP image")
 
 
+def _verify_initial_ota(project: Project, data: bytes) -> None:
+    # Radex выбирает ota_0, когда обе страницы otadata стёрты.
+    if data != bytes([255]) * project.otadata_capacity:
+        raise ValueError("invalid initial OTA data")
+
+
 def verify_update(project: Project) -> None:
     expected = (project.app_offset, *(offset for offset, _ in project.update_extra_assets))
     if not project.supports_update or tuple(s.offset for s in project.segments) != expected:
         raise ValueError("unexpected update segments")
     verify_image(project, project.segments[0].path.read_bytes())
     for metadata in project.segments[1:]:
-        # Radex выбирает ota_0 сбросом обеих страниц otadata в стёртое состояние.
-        if metadata.path.read_bytes() != bytes([255]) * project.otadata_capacity:
-            raise ValueError("invalid initial OTA data")
+        _verify_initial_ota(project, metadata.path.read_bytes())
 
 
 def required_bytes(project: Project, data: bytes) -> int:
@@ -58,6 +62,11 @@ def required_bytes(project: Project, data: bytes) -> int:
         end = offset + size
         if kind == 0 and sub in (0, 16):
             apps.append((offset, size))
+    if project.ota_slot_subtypes:
+        expected = [(project.app_offset + i * project.app_capacity, project.app_capacity, 0, subtype)
+                    for i, subtype in enumerate(project.ota_slot_subtypes)]
+        if sorted(p for p in partitions if p[2] == 0) != expected:
+            raise ValueError("OTA application layout")
     if not apps:
         raise ValueError("missing application")
     start, length = apps[0]
@@ -72,7 +81,11 @@ def required_bytes(project: Project, data: bytes) -> int:
         size = project.wifi_nvs_size if project.wifi_nvs_offset is not None else project.esphome_nvs_size
         if (nvs, size, 1, 2) not in partitions:
             raise ValueError("settings layout")
-    for address, _ in project.update_extra_assets:
-        if (address, project.otadata_capacity, 1, 0) not in partitions:
+    if project.update_extra_assets:
+        metadata = [p for p in partitions if p[2:] == (1, 0)]
+        expected = [(addr, project.otadata_capacity, 1, 0) for addr, _ in project.update_extra_assets]
+        if sorted(metadata) != sorted(expected):
             raise ValueError("OTA layout")
+        for address, capacity, _, _ in metadata:
+            _verify_initial_ota(project, data[address:address + capacity])
     return end
