@@ -1,0 +1,63 @@
+"""Границы полного сброса. Файлы синтетические, COM и плата не используются."""
+from dataclasses import replace
+import hashlib
+import struct
+
+import pytest
+from esptool.bin_image import ESP32S3FirmwareImage, ImageSegment
+
+from flasher import factory, flasher, projects
+
+
+@pytest.fixture
+def merged(tmp_path):
+    part = tmp_path / "component.bin"
+    image = ESP32S3FirmwareImage()
+    image.segments = [ImageSegment(0x3fc90000, bytes(16))]
+    image.segments[0].name = "test"
+    image.save(str(part))
+    raw = part.read_bytes()
+    table = b"".join(struct.pack("<HBBII16sI", 0x50aa, kind, sub, offset, size, b"part", 0)
+                     for kind, sub, offset, size in [(1, 2, 0x9000, 0x6000),
+                                                     (1, 0, 0xf000, 0x2000),
+                                                     (0, 16, 0x20000, 0x300000)])
+    return (raw.ljust(0x8000, b"\xff") + table).ljust(0x20000, b"\xff") + raw
+
+
+@pytest.mark.parametrize("damage", ["empty", "short", "family", "layout", "digest", "ok"])
+def test_factory_before_erase(merged, tmp_path, monkeypatch, damage):
+    data = bytearray(merged)
+    if damage == "empty":
+        data.clear()
+    elif damage == "short":
+        data = data[:4]
+    elif damage == "family":
+        data[12] = 0
+    elif damage == "layout":
+        data[0x8000] = 0
+    elif damage == "digest":
+        data[-1] ^= 1
+    file = tmp_path / "factory.bin"
+    file.write_bytes(data)
+    seg = projects.FlashSegment(0, file, False, len(data), hashlib.sha256(data).hexdigest())
+    project = replace(projects.PROJECT_REGISTRY["radex-usb"], segments=(seg,))
+    calls = []
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: 16 << 20)
+    monkeypatch.setattr(flasher, "_run_esptool", lambda argv, log: calls.append(argv) or True)
+    assert flasher.flash(project, "COM_TEST", print, erase_first=True) == (damage == "ok")
+    assert len(calls) == (2 if damage == "ok" else 0)
+
+
+@pytest.mark.parametrize("key", ["radex-usb", "radex-gateway", "atomfast-gateway-idf",
+                                 "atomfast-gateway-s3", "atomspectra-waveshare-s3-eth"])
+@pytest.mark.parametrize("capacity", [0, 8, 16])
+def test_required_flash(key, capacity, tmp_path, monkeypatch):
+    file = tmp_path / "factory.bin"
+    file.write_bytes(b"x")
+    project = replace(projects.PROJECT_REGISTRY[key], segments=(projects.FlashSegment(0, file),))
+    seen = []
+    monkeypatch.setattr(factory, "required_bytes", lambda *args: 1)
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: capacity << 20)
+    monkeypatch.setattr(flasher, "_run_esptool", lambda argv, log: seen.append(argv) or True)
+    assert flasher.flash(project, "COM_TEST", print, erase_first=True) == (capacity == 16)
+    assert len(seen) == (2 if capacity == 16 else 0)

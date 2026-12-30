@@ -52,16 +52,21 @@ class FetchWorker(QThread):
             self.error.emit(str(e), "format")
 
 
-class DownloadWorker(QThread):
+class DownloadWorker(QThread, EsphomeNvsMixin):
     log = Signal(str)
     progress = Signal(object, object)
     ready = Signal(object)
     error = Signal(str)
 
-    def __init__(self, project, tag, assets, update, key_asset):
+    def _log(self, message):
+        self.log.emit(message)
+
+    def __init__(self, project, tag, assets, update, key_asset, wifi, mac):
         super().__init__()
         self.project, self.tag, self.assets = project, tag, assets
         self.update, self.key_asset = update, key_asset
+        self.wifi, self.mac = wifi, mac
+        self._settings_failed = False
 
     def run(self):
         import dataclasses
@@ -78,6 +83,7 @@ class DownloadWorker(QThread):
                             for s in segments)
             project = dataclasses.replace(self.project, segments=checked)
         except Exception as exc:
+            self.wifi = None
             self.error.emit(str(exc))
             return
         key = None
@@ -87,7 +93,31 @@ class DownloadWorker(QThread):
                 key = parse_pref_key(fetch_text_asset(self.key_asset))
             except Exception:
                 self.log.emit("[wifi] Не удалось загрузить ключ настроек Wi-Fi.")
-        self.ready.emit((project, key))
+        try:
+            if self.wifi:
+                QSettings("VibeEngineering-LLC", "esp32-flasher").setValue("wifi/last_ssid", self.wifi[0])
+            if self.wifi and project.wifi_nvs_offset is not None:
+                from .wifi_flash import prepare_wifi_nvs
+                prepared = prepare_wifi_nvs(project, *self.wifi, self._log)
+                self._settings_failed = prepared is project
+                project = prepared
+            elif self.wifi and key is None:
+                self._settings_failed = True
+            elif self.wifi or self.mac:
+                project = self._prepare_esphome(project, self.wifi, key, self.mac)
+        except (Exception, SystemExit):
+            self._settings_failed = True
+        finally:
+            self.wifi = None
+        if self._settings_failed:
+            from .wifi_flash import wipe_secret_segments
+            from .wifi_nvs import CLEANUP_WARNING
+            if not wipe_secret_segments(project.segments):
+                self._log(CLEANUP_WARNING)
+            self.error.emit("Настройки не подготовлены. Стирание и запись не начинались. "
+                            "Проверьте параметры или отключите запись настроек.")
+            return
+        self.ready.emit(project)
 
 
 class MainWindow(EsphomeNvsMixin, QMainWindow):
@@ -107,7 +137,6 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self._busy = False
         self._release_key = None
         self._update_mode = False
-        self._settings_failed = False
         cw = QWidget()
         self.setCentralWidget(cw)
         root = QVBoxLayout(cw)
@@ -257,39 +286,6 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         row.addStretch(1)
         root.addWidget(self.row_mac)
         self.row_mac.setVisible(False)
-
-    def _wifi_nvs_segment(self, prj: Project) -> Project:
-        # Добавляет в проект сегмент NVS с Wi-Fi сетью, если нужно
-        if (prj.wifi_nvs_offset is None and not prj.supports_esphome_wifi
-                and not prj.supports_esphome_mac):
-            return prj
-        # #RADEX-186 шаг Б: в режиме обновления раздел nvs не трогаем вовсе —
-        # записать туда сеть значило бы стереть остальные настройки платы
-        # (привязку прибора, параметры критерия), ради сохранения которых режим
-        # и существует.
-        if getattr(self, '_update_mode', False):
-            return prj
-        if prj.supports_esphome_wifi or prj.supports_esphome_mac:
-            return self._esphome_nvs_segment(prj)
-        if not self.chk_wifi.isChecked():
-            return prj
-        ssid = self.txt_wifi_ssid.text().strip()
-        if not ssid:
-            return prj
-        password = self.txt_wifi_pass.text()
-        settings = QSettings("VibeEngineering-LLC", "esp32-flasher")
-        settings.setValue("wifi/last_ssid", ssid)
-        # NVS-образ собирается в памяти и вклеивается в КОПИЮ factory (T-33: иначе
-        # esptool видит перекрытие 0x9000); копию с паролем flash() удаляет сам (T-32).
-        try:
-            from .wifi_flash import prepare_wifi_nvs
-        except Exception as e:
-            self._settings_failed = True
-            self._log(f"[wifi] генератор NVS недоступен, сеть не записываю: {e}")
-            return prj
-        result = prepare_wifi_nvs(prj, ssid, password, self._log)
-        self._settings_failed = result is prj
-        return result
 
     def _esphome_key_asset(self, prj: Project) -> object | None:
         if not prj.supports_esphome_wifi or self._release is None:
@@ -474,6 +470,9 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         if not self._current_fetch():
             return
         releases_list: list[FirmwareRelease] = releases  # type: ignore[assignment]
+        if self.cbo_project.currentData().key == "radon-gateway":
+            # v0.1.1 с тем же именем файла предназначен для XIAO ESP32-C3.
+            releases_list = [r for r in releases_list if r.tag == "v0.1.0"]
         if not releases_list:
             self._on_fetch_error("пустой список релизов", "missing")
             return
@@ -568,6 +567,8 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         # erase_flash стирает весь чип, включая разделы данных - только после явного «да».
         erase = self.chk_erase.isChecked()
         warning = (prj.erase_warning or RADEX_ERASE_WARNING) if erase else prj.factory_warning
+        wifi = mac = False
+        ssid = ""
         if not want_update:
             from .nvs_warnings import nvs_warning_lines, needs_empty_password_confirm
             ssid = self.txt_wifi_ssid.text().strip()
@@ -588,16 +589,17 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
                 self.btn_install.setEnabled(True)
                 return
         self._update_mode = want_update
-        self._start_flash(prj, pi.device, assets)
+        wifi_data = (ssid, self.txt_wifi_pass.text()) if not want_update and wifi else None
+        mac_data = self.txt_mac.text().strip() if not want_update and mac else ""
+        self._start_flash(prj, pi.device, assets, wifi_data, mac_data)
 
-    def _start_flash(self, prj: Project, port: str, assets: tuple) -> None:
+    def _start_flash(self, prj: Project, port: str, assets: tuple, wifi_data, mac_data) -> None:
         self._busy = True
         self._cleanup_warning = ""
         self._erase_started = False
         self._erased = False
         self.progress.setRange(0, 100)
         self.btn_refresh.setEnabled(False)
-        self._settings_failed = False
         self.row_mac.setEnabled(False)
         self.txt_log.clear()
         self._journal.begin()
@@ -624,7 +626,8 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         key_asset = (self._esphome_key_asset(prj)
                      if not self._update_mode and self.chk_wifi.isChecked()
                      and self.txt_wifi_ssid.text().strip() else None)
-        job = DownloadWorker(prj, self._release.tag, assets, self._update_mode, key_asset)
+        job = DownloadWorker(prj, self._release.tag, assets, self._update_mode, key_asset,
+                             wifi_data, mac_data)
         job.log.connect(self._log)
         job.progress.connect(self._on_download_progress)
         job.ready.connect(self._download_ready)
@@ -640,22 +643,8 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self._restore_controls()
         QMessageBox.critical(self, "Установка", f"Не удалось подготовить прошивку.\n{self._redact(message)}\n\n{hint}")
 
-    def _download_ready(self, result):
-        prj, self._downloaded_key = result
-        try:
-            self._active_project = self._wifi_nvs_segment(prj)
-        except (Exception, SystemExit) as exc:
-            self._prepare_error(f"Не удалось подготовить настройки ({type(exc).__name__})")
-            return
-        if self._settings_failed:
-            from .wifi_flash import wipe_secret_segments
-            from .wifi_nvs import CLEANUP_WARNING
-            if not wipe_secret_segments(self._active_project.segments):
-                self._log(CLEANUP_WARNING)
-            self._active_project = None
-            self._prepare_error("Настройки не подготовлены. Стирание и запись не начинались. "
-                                "Проверьте параметры или отключите запись настроек.")
-            return
+    def _download_ready(self, project):
+        self._active_project = project
         self._maybe_network_reboot(self._active_project, *self._target)
 
     def _maybe_network_reboot(self, prj: Project, port: str, erase: bool) -> None:

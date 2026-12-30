@@ -33,7 +33,7 @@
 | Первый запуск | Отсоедините ПК. Подключите спектрометр, сеть и питание. Подключитесь к **AtomSpectra-Setup**, откройте [портал](http://192.168.4.1/) и настройте домашний Wi-Fi. После перезагрузки найдите адрес LAN в списке DHCP роутера. |
 | Переход с sd5 с сохранением настроек | Откройте на плате **Система → Прошивка** и загрузите [образ OTA](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32/releases/tag/waveshare-s3-eth-v1.2.45-sd6) с именем `waveshare-s3-eth.ota.bin`. |
 
-Перед полным сбросом программа запрашивает ёмкость флеш-памяти у платы через `flash_id`. Если ёмкость неизвестна или образ не помещается, стирание отменяется. Для Waveshare требуется 16 МиБ. Определение ёмкости и полное стирание используют вспомогательный загрузчик esptool. В версии 4.12.0 команда `erase_flash` требует этот загрузчик. Запись Waveshare выполняется через загрузчик в ПЗУ с `--no-stub`.
+Перед полным сбросом программа запрашивает ёмкость флеш-памяти у платы через `flash_id`. Если ёмкость неизвестна или образ не помещается, стирание отменяется. До стирания проверяются загрузчик, таблица разделов и приложение заводского образа. Для Waveshare и профилей N16R8 требуется 16 МиБ флеш-памяти. Размер PSRAM и модель платы программа не определяет. Определение ёмкости и полное стирание используют вспомогательный загрузчик esptool. В версии 4.12.0 команда `erase_flash` требует этот загрузчик. Запись Waveshare выполняется через загрузчик в ПЗУ с `--no-stub`.
 
 Профиль Waveshare загружает только `waveshare-s3-eth.factory.bin` и сверяет SHA-256 по `SHA256SUMS.txt`. При установке этого образа настройки Wi-Fi сбрасываются. Общий профиль «AtomSpectra (водопад ESP32-S3)» предназначен для другой платы.
 
@@ -50,8 +50,10 @@
 | AtomFast BLE Gateway (ESP32) | [atomfast-esp32](https://github.com/VibeEngineering-LLC/atomfast-esp32/releases) |
 | AtomFast BLE Gateway (ESP32-S3 N16R8) | [atomfast-esp32](https://github.com/VibeEngineering-LLC/atomfast-esp32/releases) |
 | AtomFast Gateway, ESP-IDF (ESP32-S3 N16R8) | [atomfast-esp32](https://github.com/VibeEngineering-LLC/atomfast-esp32/releases) |
-| RadonEye BLE Gateway (ESP32) | [radoneye-esp32](https://github.com/VibeEngineering-LLC/radoneye-esp32/releases) |
+| RadonEye BLE Gateway (ESP32 DevKitC, v0.1.0) | [radoneye-esp32](https://github.com/VibeEngineering-LLC/radoneye-esp32/releases) |
 | ATOMTEX БДКГ-05 USB Gateway (ESP32-S3) | [atomtex-esp32](https://github.com/VibeEngineering-LLC/atomtex-esp32/releases) |
+
+У RadonEye файл `firmware.factory.bin` в выпуске v0.1.1 предназначен для ESP32-C3. Профиль ESP32 DevKitC показывает только v0.1.0. У классического AtomFast ESP32 в выпуске v0.1.0 нет вложенного заводского образа. Если подходящего файла нет, установка недоступна.
 
 ### Radex Gateway (ESP32-S3 N16R8)
 

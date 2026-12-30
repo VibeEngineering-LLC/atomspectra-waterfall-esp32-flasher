@@ -140,6 +140,7 @@ def test_segment_boundary_before_erase(tmp_path, monkeypatch, size, offset, ok):
         projects.FlashSegment(offset, settings), projects.FlashSegment(0, image)))
     run = MagicMock(return_value=True)
     monkeypatch.setattr(flasher, "_run_esptool", run)
+    monkeypatch.setattr("flasher.factory.required_bytes", lambda *args: 4)
     monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: 16 << 20)
     assert flasher.flash(prj, "COM_TEST", lambda line: None, erase_first=True) is ok
     assert run.call_count == (2 if ok else 0)
@@ -200,6 +201,7 @@ def test_full_reset_capacity(tmp_path, monkeypatch, size, detected, commands):
     image.write_bytes(bytes(size))
     project = projects.PROJECT_REGISTRY["atomspectra-waveshare-s3-eth"]
     prj = replace(project, segments=project.resolve(image))
+    monkeypatch.setattr("flasher.factory.required_bytes", lambda *args: 4)
     seen = []
 
     def simulate(argv):

@@ -30,6 +30,8 @@ def window(monkeypatch, tmp_path):
     image.write_bytes(b"test")
     monkeypatch.setattr(ui, "get_cached_or_download", lambda *a, **k: image)
     monkeypatch.setattr(flasher.esptool, "main", lambda argv: 0)
+    # Крошечные данные имитируют передачу. Структура проверяется в test_factory.
+    monkeypatch.setattr("flasher.factory.required_bytes", lambda *args: 4)
     w = ui.MainWindow()
     w.chk_wifi.setChecked(False)
     w.txt_wifi_pass.setText("test-Secret-42")
@@ -359,3 +361,39 @@ def test_wifi_opt_out_across_profiles(window):
         assert w.chk_wifi.isEnabled() == (key in assets)
     w.cbo_project.setCurrentIndex(0)
     assert not w.chk_wifi.isChecked()
+
+
+def test_slow_wifi_preparation(window, monkeypatch):
+    from flasher import wifi_flash
+    w, messages = window
+    entered, resume = threading.Event(), threading.Event()
+
+    def prepare(project, *args):
+        entered.set()
+        resume.wait(5)
+        return project
+
+    monkeypatch.setattr(wifi_flash, "prepare_wifi_nvs", prepare)
+    monkeypatch.setattr(ui.DownloadWorker, "start", THREAD_START)
+    monkeypatch.setattr(ui.QSettings, "setValue", lambda *a: None)
+    w.chk_wifi.setChecked(True)
+    w.txt_wifi_ssid.setText("example")
+    w.btn_install.click()
+    try:
+        assert entered.wait(3)
+        ui.QApplication.processEvents()
+        assert not w.close() and w._busy
+    finally:
+        resume.set()
+    deadline = monotonic() + 5
+    while (w._busy or any(t.isRunning() for t in w._threads)) and monotonic() < deadline:
+        ui.QApplication.processEvents()
+    assert not w._busy and "не начинались" in messages[-1]
+
+
+def test_radoneye_esp32_only(window):
+    w, _ = window
+    w.cbo_project.setCurrentIndex(next(i for i, p in enumerate(w._projects)
+                                       if p.key == "radon-gateway"))
+    w._on_fetch_done([FirmwareRelease(tag, (), "") for tag in ("v0.1.1", "v0.1.0")])
+    assert w.cbo_version.count() == 1 and w._release.tag == "v0.1.0"

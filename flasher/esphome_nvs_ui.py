@@ -39,6 +39,9 @@ class EsphomeNvsMixin:
                 self._settings_failed = True
         mac = self.txt_mac.text().strip() if prj.supports_esphome_mac else ""
 
+        return self._prepare_esphome(prj, wifi, wifi_key, mac)
+
+    def _prepare_esphome(self, prj, wifi, wifi_key, mac):
         try:
             from .esphome_wifi import build_esphome_nvs, esphome_nvs_entries
             if wifi_key is not None and mac and wifi_key == prj.esphome_mac_pref_key:

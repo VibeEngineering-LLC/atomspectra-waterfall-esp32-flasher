@@ -28,6 +28,7 @@ class Project:
     stub: bool
     segments: tuple[FlashSegment, ...]
     next_steps: str = ""
+    required_flash: int = 0
 
     # Новые поля
     github_repo: str = ""
@@ -123,6 +124,7 @@ PROJECT_REGISTRY = {
     # otadata (0xf000): без этого плата, обновлявшаяся по сети, осталась бы на ota_1.
     "radex-usb": Project(
         key="radex-usb",
+        required_flash=16 << 20,
         title="Radex Gateway, USB-кабель (основной)",
         chip="esp32s3",
         flash_mode="dio",
@@ -161,6 +163,7 @@ PROJECT_REGISTRY = {
     ),
     "radex-gateway": Project(
         key="radex-gateway",
+        required_flash=16 << 20,
         title="Radex Gateway, Bluetooth и USB (ESP32-S3 N16R8)",
         chip="esp32s3",
         flash_mode="dio",
@@ -221,6 +224,7 @@ PROJECT_REGISTRY = {
     ),
     "atomspectra-waveshare-s3-eth": Project(
         key="atomspectra-waveshare-s3-eth",
+        required_flash=16 << 20,
         title="AtomSpectra · Waveshare ESP32-S3-ETH",
         chip="esp32s3", flash_mode="dio", flash_freq="80m", flash_size="16MB",
         before="default_reset", after="hard_reset", stub=False, segments=(),
@@ -237,7 +241,8 @@ PROJECT_REGISTRY = {
             "Установить полный образ?"
         ),
         erase_warning=(
-            "Waveshare ESP32-S3-ETH. Полный сброс удалит настройки и все записи "
+            "Waveshare ESP32-S3-ETH, 16 МиБ. Отключите спектрометр и кабель PoE. "
+            "Подключите ПК к USB-C под RJ45. Полный сброс удалит настройки и все записи "
             "во внутренней Flash. Продолжить?"
         ),
         next_steps=(
@@ -267,6 +272,7 @@ PROJECT_REGISTRY = {
     # проекта фильтруется по имени, и релиз S3 не попадает в список классической.
     "atomfast-gateway-s3": Project(
         key="atomfast-gateway-s3",
+        required_flash=16 << 20,
         title="AtomFast BLE Gateway (ESP32-S3 N16R8)",
         chip="esp32s3",
         flash_mode="dio",
@@ -293,6 +299,7 @@ PROJECT_REGISTRY = {
     # pass, unver), раздел nvs 0x9000/0x6000 (partitions.csv прошивки).
     "atomfast-gateway-idf": Project(
         key="atomfast-gateway-idf",
+        required_flash=16 << 20,
         title="AtomFast Gateway, ESP-IDF (ESP32-S3 N16R8)",
         chip="esp32s3",
         flash_mode="dio",

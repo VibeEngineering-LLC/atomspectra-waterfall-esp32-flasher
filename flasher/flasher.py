@@ -154,10 +154,20 @@ def _flash_impl(project: Project, port: str, log: LogCB, baud: int,
             return False
         end = ((seg.offset + size + sector_size - 1) // sector_size) * sector_size
     fixed = 0 if project.flash_size == "detect" else int(project.flash_size.removesuffix("MB")) << 20
+    fixed = project.required_flash or fixed
     if fixed and end > fixed:
         log("[ОШИБКА] Образ выходит за пределы памяти выбранной платы. Запись отменена.")
         return False
     if erase_first:
+        from .factory import required_bytes
+        try:
+            factory, = (s for s in project.segments if s.offset == 0)
+            layout_end = required_bytes(project, factory.path.read_bytes())
+        except Exception as exc:
+            log(f"[ОШИБКА] Заводской образ повреждён или несовместим ({type(exc).__name__}). "
+                "Стирание отменено.")
+            return False
+        end = max(end, layout_end)
         capacity = _flash_capacity(project, port, min(baud, 460800), log)
         if not capacity or end > capacity or (fixed and fixed != capacity):
             log("[ОШИБКА] Не удалось подтвердить подходящую ёмкость памяти. Стирание отменено.")

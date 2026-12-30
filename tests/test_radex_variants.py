@@ -401,7 +401,7 @@ def test_full_erase_yes_flashes_factory(window, key, factory, app):
 def test_full_erase_requires_warning_for_other_projects(window):
     from PySide6.QtWidgets import QMessageBox
 
-    release = make_release("v1.0", ("firmware.factory.bin",))
+    release = make_release("v0.1.0", ("firmware.factory.bin",))
     prepare(window, "radon-gateway", release)
     window.w.chk_erase.setChecked(True)
     window.answer = QMessageBox.Yes
@@ -423,7 +423,9 @@ def test_waveshare_confirmation(window, erase, ip):
     window.w.chk_erase.setChecked(erase)
     window.w._on_install()
     assert not window.launched
-    assert "Waveshare" in window.dialogs[-1][1]
+    warning = window.dialogs[-1][1]
+    assert all(word in warning for word in ("Waveshare", "спектрометр", "PoE", "USB-C"))
+    assert ("удалит" in warning) == erase
     window.answer = QMessageBox.Yes
     window.w._on_install()
     assert segments_of(window) == [(0, name)]
