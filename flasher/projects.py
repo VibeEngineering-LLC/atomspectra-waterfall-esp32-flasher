@@ -62,6 +62,8 @@ class Project:
     # отдельного ассета приложения, там только factory.
     app_asset_name: str = ""
     app_offset: int = 0x20000
+    app_capacity: int = 0
+    otadata_capacity: int = 0
 
     # Wi-Fi для ESPHome-прошивок: имя ассета релиза с ключом
     # {"esphome_wifi_pref_key": N}, смещение и размер раздела nvs. Пустое имя
@@ -136,6 +138,7 @@ PROJECT_REGISTRY = {
         wifi_nvs_offset=0x9000,
         sums_asset_name="sha256sums.txt",
         app_asset_name="radex-gw-idf-usb.bin",
+        app_capacity=0x300000, otadata_capacity=0x2000,
         app_offset=0x20000,
         update_extra_assets=((0xf000, "ota_data_initial.bin"),),
         erase_warning=RADEX_ERASE_WARNING,
@@ -173,6 +176,7 @@ PROJECT_REGISTRY = {
         wifi_nvs_offset=0x9000,
         sums_asset_name="sha256sums.txt",
         app_asset_name="radex-gw-idf.bin",
+        app_capacity=0x300000, otadata_capacity=0x2000,
         app_offset=0x20000,
         update_extra_assets=((0xf000, "ota_data_initial.bin"),),
         erase_warning=RADEX_ERASE_WARNING,
@@ -258,7 +262,7 @@ PROJECT_REGISTRY = {
         factory_asset_name="firmware.factory.bin",
         segments_from_factory=True,
     ),
-    # AtomFast на ESP32-S3-DevKitC-1 N16R8 (ESP-IDF). Тот же репо, что и классическая
+    # AtomFast на ESP32-S3-DevKitC-1 N16R8 (ESPHome). Тот же репо, что и классическая
     # ESP32, поэтому образ лежит под своим именем ассета: список релизов каждого
     # проекта фильтруется по имени, и релиз S3 не попадает в список классической.
     "atomfast-gateway-s3": Project(
@@ -308,6 +312,7 @@ PROJECT_REGISTRY = {
         # Режим «Обновление: сохранить настройки»: только приложение (ota_0 @0x20000,
         # раздел 0x200000), nvs с сетью и параметрами не затирается (T-1 п.2, W-065).
         app_asset_name="atomfast_gw.bin",
+        app_capacity=0x200000,
         app_offset=0x20000,
         next_steps="Если вы заполнили поля Wi-Fi перед прошивкой, плата уже знает вашу сеть: включите её и откройте Web UI платы (адрес покажет роутер в списке клиентов). Web UI открывается без пароля - держите плату только в доверенной домашней сети.\nЕсли сеть НЕ задавалась, плата поднимет точку доступа atomfast-gw-setup: подключитесь к ней с телефоном, откроется страница настройки, выберите домашнюю сеть 2.4 ГГц и введите пароль.\nЕсли пароль введён с опечаткой, плата сама вернётся в режим настройки через пару минут.",
     ),

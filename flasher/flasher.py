@@ -122,6 +122,13 @@ def _flash_impl(project: Project, port: str, log: LogCB, baud: int,
             log(f"[ОШИБКА] нет файла: {seg.path}")
             return False
         size = seg.path.stat().st_size
+        if project.app_capacity and seg.offset != 0:
+            capacity = (project.app_capacity if seg.offset == project.app_offset else
+                        project.otadata_capacity if any(seg.offset == addr for addr, _ in
+                                                        project.update_extra_assets) else None)
+            if capacity is not None and size > capacity:
+                log(f"[ОШИБКА] Образ больше раздела по адресу {seg.offset:#x}. Запись отменена.")
+                return False
         if (size == 0 or (seg.expected_size is not None and size != seg.expected_size)
                 or not _verify_sha(seg.path, seg.expected_sha256)):
             log("[ОШИБКА] Размер или контрольная сумма образа не совпадает. Запись отменена.")

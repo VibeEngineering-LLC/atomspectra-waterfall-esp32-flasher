@@ -284,10 +284,11 @@ def test_erase_result_and_progress_recovery(window, monkeypatch, erase_ok):
     install(w)
     assert len(calls) == (2 if erase_ok else 1)
     assert ("Память уже стёрта" in messages[-1]) == erase_ok
+    assert ("частично" in messages[-1]) == (not erase_ok)
     assert w.progress.maximum() == 100 and w.progress.value() == 0
     w.chk_erase.setChecked(False)
     install(w)
-    assert "уже стёрта" not in messages[-1]
+    assert "уже стёрта" not in messages[-1] and "частично" not in messages[-1]
 
 
 def test_prepare_cleanup_failure(window, monkeypatch):
@@ -304,3 +305,35 @@ def test_prepare_cleanup_failure(window, monkeypatch):
     w.btn_install.click()
     assert "могут содержать пароль" in messages[-1]
     assert "test-Secret-42" not in messages[-1] + w.txt_log.toPlainText()
+
+
+def test_delayed_old_fetch_stops_between_requests(window, monkeypatch):
+    from flasher import updater
+    from unittest.mock import MagicMock
+    w, messages = window
+    worker = w._fetch_worker
+    worker._sums_asset = "sums"
+    entered, resume = threading.Event(), threading.Event()
+    calls = []
+    response = MagicMock(status_code=200)
+    response.json.return_value = [dict(tag_name="v1", assets=[
+        dict(name=worker._asset_name, size=4, browser_download_url="https://example.invalid")
+    ])] * 3
+    monkeypatch.setattr(updater.requests, "get", lambda *a, **kw: response)
+
+    def delayed(*args):
+        calls.append(1)
+        entered.set()
+        resume.wait(5)
+
+    monkeypatch.setattr(updater, "_apply_sums", delayed)
+    THREAD_START(worker)
+    try:
+        assert entered.wait(3)
+        w.cbo_project.setCurrentIndex(1)
+        assert not w.close()
+    finally:
+        resume.set()
+        assert worker.wait(3000)
+    ui.QApplication.processEvents()
+    assert calls == [1] and not messages and w.close()

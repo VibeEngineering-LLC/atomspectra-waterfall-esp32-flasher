@@ -32,7 +32,7 @@ def test_replace_truncated_cache_and_reuse(tmp_path, monkeypatch):
     folder = tmp_path / "repo" / "v1"
     folder.mkdir(parents=True)
     (folder / "test.bin").write_bytes(b"old")
-    asset = updater.FirmwareAsset("test.bin", "", 4, None)
+    asset = updater.FirmwareAsset("test.bin", "", 4, hashlib.sha256(b"test").hexdigest())
     download = MagicMock(side_effect=lambda url, path, size, cb: path.write_bytes(b"test"))
     monkeypatch.setattr(updater, "_download", download)
     for _ in range(2):
@@ -153,3 +153,36 @@ def test_reboot_without_save_confirmation(monkeypatch):
     lines = []
     assert board_reboot.reboot_before_flash("example.invalid", lines.append)
     assert "не подтверждено" in lines[-1]
+
+
+def test_same_size_unsigned_cache_is_not_reused(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater, "CACHE_BASE", tmp_path)
+    folder = tmp_path / "repo" / "v1"
+    folder.mkdir(parents=True)
+    (folder / "test.bin").write_bytes(b"past")
+    asset = updater.FirmwareAsset("test.bin", "", 4, None)
+    monkeypatch.setattr(updater, "_download", lambda url, path, size, cb: path.write_bytes(b"next"))
+    assert updater.get_cached_or_download("repo", "v1", asset).read_bytes() == b"next"
+
+
+@pytest.mark.parametrize("key,offset,limit", [
+    ("radex-usb", 0x20000, 0x300000), ("radex-gateway", 0x20000, 0x300000),
+    ("radex-usb", 0xf000, 0x2000), ("radex-gateway", 0xf000, 0x2000),
+    ("atomfast-gateway-idf", 0x20000, 0x200000),
+])
+@pytest.mark.parametrize("extra", [0, 1])
+def test_update_capacity(key, offset, limit, extra, tmp_path, monkeypatch):
+    image = tmp_path / "image.bin"
+    image.write_bytes(bytes(limit + extra))
+    prj = replace(projects.PROJECT_REGISTRY[key], segments=(projects.FlashSegment(offset, image),))
+    run = MagicMock(return_value=True)
+    monkeypatch.setattr(flasher, "_run_esptool", run)
+    assert flasher.flash(prj, "COM_TEST", lambda line: None) == (extra == 0)
+    assert run.call_count == (1 - extra)
+
+
+def test_release_asset_digest():
+    digest = hashlib.sha256(b"data").hexdigest()
+    item = dict(name="image.bin", size=4, browser_download_url="https://example.invalid",
+                digest="sha256:" + digest)
+    assert updater._parse_release(dict(tag_name="v1", assets=[item])).assets[0].sha256 == digest

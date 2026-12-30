@@ -37,7 +37,10 @@ class FetchWorker(QThread):
 
     def run(self) -> None:
         try:
-            releases = fetch_releases(self._owner_repo, self._asset_name, self._sums_asset)
+            releases = fetch_releases(self._owner_repo, self._asset_name, self._sums_asset,
+                                      cancelled=self.isInterruptionRequested)
+            if self.isInterruptionRequested():
+                return
             self.done.emit(releases)
         except ReleaseNotFoundError as e:
             self.error.emit(str(e), "missing")
@@ -412,6 +415,8 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             return
         self._release = None
         self._release_key = None
+        if self._fetch_worker is not None:
+            self._fetch_worker.requestInterruption()
         self._fetch_worker = None
         self.chk_erase.setChecked(False)
         self.chk_update.setChecked(False)
@@ -579,6 +584,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
     def _start_flash(self, prj: Project, port: str, assets: tuple) -> None:
         self._busy = True
         self._cleanup_warning = ""
+        self._erase_started = False
         self._erased = False
         self.progress.setRange(0, 100)
         self.btn_refresh.setEnabled(False)
@@ -668,6 +674,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
 
     def _on_phase(self, kind: str) -> None:
         if kind == "erase":
+            self._erase_started = True
             self.progress.setRange(0, 0)
             self.progress.setFormat("стирание…")
         elif kind == "erased":
@@ -744,11 +751,14 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
                            "Проверьте питание и USB-кабель.")
                 if self.cbo_baud.currentData() > 115200:
                     message += " При повторной попытке выберите меньшую скорость."
-                if not self._erased:
+                if not self._erase_started:
                     message += "\nПолный сброс сотрёт настройки платы."
             if self._erased:
                 message += ("\nПамять уже стёрта. Прошивальщик не может восстановить прежние данные. "
                             "Повторите установку полного образа.")
+            elif self._erase_started:
+                message += ("\nРезультат стирания неизвестен. Память могла быть стёрта частично "
+                            "или полностью. Проверьте подключение и повторите установку полного образа.")
             if self._cleanup_warning:
                 message += "\n" + self._cleanup_warning
             self._log(message)

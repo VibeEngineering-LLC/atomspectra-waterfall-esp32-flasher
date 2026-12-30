@@ -119,7 +119,9 @@ def get_prj():
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(monkeypatch, tmp_path):
+    from flasher import esphome_wifi, wifi_flash
+    monkeypatch.setattr(esphome_wifi.tempfile, "tempdir", str(tmp_path))
     monkeypatch.setattr(esphome_nvs_ui, "QSettings", FakeSettings)
     FakeSettings.saved.clear()
     monkeypatch.setattr(
@@ -127,7 +129,11 @@ def env(monkeypatch):
         "fetch_text_asset",
         lambda asset: '{"esphome_wifi_pref_key": 1111111111}'
     )
-    yield
+    try:
+        yield
+    finally:
+        for file in tmp_path.glob("esphome_nvs_*/*"):
+            assert wifi_flash.wipe_file(file)
 
 
 def test_mixin_mac_only(env):

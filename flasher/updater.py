@@ -20,7 +20,7 @@ class FirmwareAsset(NamedTuple):
     name: str
     url: str
     size: int
-    sha256: str
+    sha256: str | None
 
 
 class FirmwareRelease(NamedTuple):
@@ -67,6 +67,9 @@ def _parse_release(data: dict) -> FirmwareRelease:
         if not isinstance(name, str) or not isinstance(url, str) or not isinstance(size, int):
             raise ValueError("Invalid asset")
         sha256 = _parse_sha_from_body(body, name)
+        digest = asset.get("digest")
+        if isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
+            sha256 = digest[7:].lower()
         assets.append(FirmwareAsset(name, url, size, sha256))
     return FirmwareRelease(tag, tuple(assets), body)
 
@@ -98,7 +101,8 @@ def _apply_sums(release: FirmwareRelease, asset_name: str, sums_name: str) -> Fi
 
 
 def fetch_releases(owner_repo: str, asset_name: str,
-                   sums_asset: str = "") -> list[FirmwareRelease]:
+                   sums_asset: str = "", *,
+                   cancelled: Callable[[], bool] | None = None) -> list[FirmwareRelease]:
     """Релизы репозитория, в которых есть asset с именем asset_name.
 
     Порядок — как отдаёт GitHub API (новые первыми). Берутся только
@@ -125,6 +129,8 @@ def fetch_releases(owner_repo: str, asset_name: str,
         if not isinstance(records, list):
             raise ValueError("Expected a list of releases")
         for data in records:
+            if cancelled and cancelled():
+                return []
             release = _parse_release(data)
             if any(a.name == asset_name for a in release.assets):
                 if sums_asset:
@@ -154,7 +160,7 @@ def get_cached_or_download(
     cache_dir.mkdir(parents=True, exist_ok=True)
     bin_path = cache_dir / asset.name
 
-    if (bin_path.is_file() and bin_path.stat().st_size == asset.size
+    if (asset.sha256 and bin_path.is_file() and bin_path.stat().st_size == asset.size
             and _verify_sha(bin_path, asset.sha256)):
         return bin_path
 
