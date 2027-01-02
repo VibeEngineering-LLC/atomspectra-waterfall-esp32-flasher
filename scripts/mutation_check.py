@@ -63,6 +63,8 @@ def main():
     print(f"Копия для проверки: {ROOT}")
     for folder in ("flasher", "tests"):
         shutil.copytree(SOURCE / folder, ROOT / folder, ignore=shutil.ignore_patterns("__pycache__"))
+    (ROOT / "scripts").mkdir()
+    shutil.copyfile(SOURCE / "scripts/check_w38.py", ROOT / "scripts/check_w38.py")
     # Базовый запуск: должно быть 0 упавших тестов
     baseline_failed = run_pytest()
     if len(baseline_failed) > 0:

@@ -14,6 +14,15 @@ from flasher import factory, flasher, projects, selection, ui, updater, w38
 from flasher.wifi_flash import wipe_secret_segments
 
 
+def check_work_key(original: bytes) -> None:
+    expected = bytes.fromhex(w38.WORK_KEY)
+    if original[0x13e8:0x13e8 + 32] != expected:
+        raise ValueError("W38 bootloader key digest")
+    sector = original[-4096:]
+    if sha256(sector[36:812]).digest() != expected:
+        raise ValueError("W38 application key digest")
+
+
 def check(directory: Path) -> None:
     if not __debug__:
         raise RuntimeError("Run without -O")
@@ -29,6 +38,7 @@ def check(directory: Path) -> None:
     assert verified is not None
     selected = selection.select_assets(profile, verified, False)
     assert selected[0].sha256 == sha256(original).hexdigest()
+    check_work_key(original)
     assert original[0x9000:0xf000] == b"\xff" * 0x6000
     for wifi in (None, (" W38-test ", "synthetic-38")):
         worker = ui.DownloadWorker(profile, verified.tag, selected, False, None, wifi, None)

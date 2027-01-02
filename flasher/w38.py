@@ -8,8 +8,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-# W38 working bootloader + S1 partition table, then working signing key block.
-BOOT_TABLE = "5d0686b8744fbe38e080b58833834ea71684fdf288fe4f017c989273b48f1038"
+# W38 RC4 working bootloader + S1 partition table, then working signing key block.
+BOOT_TABLE = "d90e5bcbef23e2aeb54ccfc34352cbecbcc7533c1255457c5abd061bb2eec255"
 WORK_KEY = "3625bbd9b1ab39e9b5dc342bae2f59f50a1d28401952f1d0eb7013a673928a9d"
 
 

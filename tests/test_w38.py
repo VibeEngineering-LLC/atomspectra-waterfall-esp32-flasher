@@ -12,6 +12,35 @@ def profile():
     return projects.PROJECT_REGISTRY["atomfast-f1-w38"]
 
 
+def test_w38_rc4_boot_table_is_checked_before_application(monkeypatch):
+    from flasher import w38
+
+    assert w38.BOOT_TABLE == "d90e5bcbef23e2aeb54ccfc34352cbecbcc7533c1255457c5abd061bb2eec255"
+    calls = []
+    monkeypatch.setattr(w38, "sha256", lambda data: calls.append(len(data)) or sha256(data))
+    with pytest.raises(ValueError, match="W38 boot"):
+        w38.verify_factory(b"\xff" * 0x42000)
+    assert calls == [0x9000]
+
+
+def test_w38_rc4_key_binding(monkeypatch):
+    from flasher import w38
+    from scripts.check_w38 import check_work_key
+
+    data = bytearray(0x42000)
+    block = bytes(range(256)) * 3 + bytes(8)
+    digest = sha256(block).digest()
+    monkeypatch.setattr(w38, "WORK_KEY", digest.hex())
+    data[0x13e8:0x1408] = digest
+    data[-4096 + 36:-4096 + 812] = block
+    check_work_key(data)
+    for offset, message in [(0x13e8, "bootloader"), (-4096 + 811, "application")]:
+        changed = data.copy()
+        changed[offset] ^= 1
+        with pytest.raises(ValueError, match=message):
+            check_work_key(changed)
+
+
 def test_w38_profile_and_release(profile, monkeypatch):
     assert profile.github_repo == "VibeEngineering-LLC/atomfast-esp32"
     assert profile.factory_asset_name == "atomfast-f1-w38.factory.bin"
