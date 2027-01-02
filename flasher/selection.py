@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .projects import FlashSegment, Project
+from .projects import FlashSegment, Project, W38
 from .updater import FirmwareAsset, FirmwareRelease
 
 
@@ -20,6 +20,8 @@ def wanted_names(project: Project, update: bool) -> tuple[str, ...]:
 
 
 def select_assets(project: Project, release: FirmwareRelease, update: bool) -> tuple[FirmwareAsset, ...]:
+    if project.key == W38 and update:
+        raise SelectionError("W38 требует полного сброса.")
     names = wanted_names(project, update)
     found: list[FirmwareAsset] = []
     for name in names:

@@ -4,7 +4,8 @@ from __future__ import annotations
 import io
 import re
 import sys
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from pathlib import Path
 from typing import Callable
 
 try:
@@ -12,7 +13,7 @@ try:
 except ImportError:
     esptool = None
 
-from .projects import Project
+from .projects import Project, W38
 from .wifi_flash import wipe_secret_segments
 from .wifi_nvs import CLEANUP_WARNING
 
@@ -123,9 +124,51 @@ def flash(project: Project, port: str, log: LogCB, baud: int = 921600,
             log(CLEANUP_WARNING)
 
 
+def _hold_windows_image(stack: ExitStack, path: Path) -> None:
+    """Разрешаем esptool читать файл, запрещаем запись и замену до конца попытки."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    GENERIC_READ = 0x80000000
+    FILE_SHARE_READ = 1
+    OPEN_EXISTING = 3
+    handle = create(str(path), GENERIC_READ, FILE_SHARE_READ, None, OPEN_EXISTING, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    stack.callback(close, handle)
+
+
 def _flash_impl(project: Project, port: str, log: LogCB, baud: int,
                 erase_first: bool, phase: LogCB | None) -> bool:
+    with ExitStack() as stack:
+        if sys.platform == "win32":
+            try:
+                for segment in project.segments:
+                    _hold_windows_image(stack, segment.path)
+            except OSError as exc:
+                log(f"[ОШИБКА] Не удалось открыть образ для защищённого чтения: {exc}. "
+                    "Стирание и запись не начинались.")
+                return False
+        return _flash_locked(project, port, log, baud, erase_first, phase)
+
+
+def _flash_locked(project: Project, port: str, log: LogCB, baud: int,
+                  erase_first: bool, phase: LogCB | None) -> bool:
     from .updater import _verify_sha
+    if project.key == W38 and (
+        not erase_first or len(project.segments) != 1 or project.segments[0].offset != 0
+        or not project.segments[0].expected_sha256 or not project.segments[0].expected_size
+    ):
+        log("[ОШИБКА] W38 требует проверенный полный образ и подтверждённое стирание.")
+        return False
     if not project.segments:
         log("[ОШИБКА] Нет данных для записи")
         return False

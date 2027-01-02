@@ -2,6 +2,8 @@
 from dataclasses import replace
 import hashlib
 import struct
+import subprocess
+import sys
 
 import pytest
 from esptool.bin_image import ESP32S3FirmwareImage, ImageSegment
@@ -18,6 +20,84 @@ RADEX_LAYOUT = (
     (0, 17, 0x320000, 0x300000, b"ota_1"),
     (1, 130, 0x620000, 0x200000, b"storage"),
 )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file sharing")
+@pytest.mark.parametrize("key", ["radex-usb", projects.W38, "radex-update"])
+def test_flash_holds_every_image_until_esptool_returns(tmp_path, monkeypatch, key):
+    profile = projects.PROJECT_REGISTRY["radex-usb" if key == "radex-update" else key]
+    offsets = [0xf000, 0x20000] if key == "radex-update" else [0]
+    segments = []
+    for offset in offsets:
+        path = tmp_path / f"image-{offset}.bin"
+        data = f"synthetic-{offset}".encode()
+        path.write_bytes(data)
+        segments.append(projects.FlashSegment(offset, path, False, len(data), hashlib.sha256(data).hexdigest()))
+    project = replace(profile, segments=tuple(segments))
+    probe = """
+from pathlib import Path
+import sys
+import _winapi
+for filename in sys.argv[1:]:
+    path = Path(filename)
+    assert path.read_bytes()
+    try:
+        path.rename(path.with_suffix(".moved"))
+    except PermissionError as exc:
+        assert exc.winerror == 32, exc
+    else:
+        raise AssertionError("rename allowed")
+    try:
+        handle = _winapi.CreateFile(str(path), 0x40000000, 3, 0, 3, 0, 0)
+    except PermissionError as exc:
+        assert exc.winerror == 32, exc
+    else:
+        _winapi.CloseHandle(handle)
+        raise AssertionError("write access allowed")
+"""
+    phases = []
+
+    def check(phase):
+        phases.append(phase)
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", probe, *(s.path for s in segments)],
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, result.stderr
+        return project.required_flash
+
+    def tool(argv, log):
+        if "write_flash" in argv:
+            for segment in segments:
+                assert str(segment.path) in argv and segment.path.read_bytes()
+            check("write")
+        else:
+            assert "erase_flash" in argv
+            check("erase")
+        return True
+
+    monkeypatch.setattr(factory, "required_bytes", lambda *args: project.required_flash)
+    monkeypatch.setattr(factory, "verify_update", lambda *args: None)
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: check("capacity"))
+    monkeypatch.setattr(flasher, "_run_esptool", tool)
+    assert flasher.flash(project, "TEST", print, erase_first=offsets == [0])
+    assert phases == (["capacity", "erase", "write"] if offsets == [0] else ["capacity", "write"])
+    for segment in segments:
+        with segment.path.open("r+b"):
+            pass
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file sharing")
+def test_open_writer_refuses_before_erase_and_releases_other_images(tmp_path, monkeypatch):
+    files = [tmp_path / "first.bin", tmp_path / "busy.bin"]
+    for path in files:
+        path.write_bytes(b"test")
+    project = replace(projects.PROJECT_REGISTRY["radex-usb"],
+                      segments=tuple(projects.FlashSegment(i * 0x20000, path) for i, path in enumerate(files)))
+    monkeypatch.setattr(factory, "required_bytes", lambda *args: pytest.fail("validation started"))
+    monkeypatch.setattr(flasher, "_flash_capacity", lambda *args: pytest.fail("device access"))
+    with files[1].open("r+b"):
+        assert not flasher.flash(project, "TEST", print, erase_first=True)
+    with files[0].open("r+b"):
+        pass
 
 
 def radex_table(layout):

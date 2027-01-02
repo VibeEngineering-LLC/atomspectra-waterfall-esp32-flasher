@@ -12,7 +12,7 @@ class Journal:
         self._file: TextIO | None = None
         self.failed = False
 
-    def begin(self) -> None:
+    def begin(self, *, prefix: str = "flash") -> None:
         self.close()
         self.path = None
         self.failed = False
@@ -22,7 +22,7 @@ class Journal:
             folder = root / "atomspectra-flasher" / "logs"
             folder.mkdir(parents=True, exist_ok=True)
             stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-            path = folder / f"flash_{stamp}_{uuid4().hex[:8]}.log"
+            path = folder / f"{prefix}_{stamp}_{uuid4().hex[:8]}.log"
             self._file = path.open("x", encoding="utf-8", errors="replace")
             self.path = path
         except (OSError, RuntimeError):

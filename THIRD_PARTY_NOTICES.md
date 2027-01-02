@@ -1,17 +1,17 @@
 # Third-party notices / Сторонние компоненты
 
-This file lists third-party software delivered in this repository and in the release executable of the flasher. The project's own code is under the licence in [LICENSE](LICENSE); the components below keep their own licences.
-Здесь перечислено стороннее ПО, поставляемое в этом репозитории и в исполняемом файле релиза. Собственный код проекта — по [LICENSE](LICENSE); компоненты ниже сохраняют свои лицензии.
+This file lists third-party software delivered in this repository and in the Windows release package of the flasher. The project's own code is under the licence in [LICENSE](LICENSE); the components below keep their own licences.
+Здесь перечислено стороннее ПО, поставляемое в этом репозитории и в сборке для Windows. Собственный код проекта — по [LICENSE](LICENSE); компоненты ниже сохраняют свои лицензии.
 
-## Flasher 0.8.2 · Windows x64
+## Flasher 0.8.3 · Windows x64
 
-В 0.8.2 образы прошивки AtomSpectra загружаются отдельно. Сведения об образах ниже относятся к прежним выпускам.
-Version 0.8.2 downloads AtomSpectra firmware separately. The firmware image notices below apply to earlier releases.
+В 0.8.3 образы прошивки AtomSpectra загружаются отдельно. Сведения об образах ниже относятся к прежним выпускам.
+Version 0.8.3 downloads AtomSpectra firmware separately. The firmware image notices below apply to earlier releases.
 
-Сборка `atomspectra-waterfall-esp32-flasher-0.8.2.exe` распространяется по [GPL-3.0-or-later](LICENSES/GPL-3.0.txt). Собственный код проекта сохраняет [MIT](LICENSE).
-The Windows executable is distributed under GPL-3.0-or-later. The project's own sources remain under MIT.
+Сборка `atomspectra-waterfall-esp32-flasher-0.8.3.zip` распространяется по [GPL-3.0-or-later](LICENSES/GPL-3.0.txt). Собственный код проекта сохраняет [MIT](LICENSE).
+The Windows ZIP, including the executable and its `_internal` directory, is distributed under GPL-3.0-or-later. The project's own sources remain under MIT.
 
-[Source / Исходники](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/tree/v0.8.2) · [Build environment / Версии пакетов сборки](requirements-build-0.8.1.txt)
+[Source / Исходники](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/tree/v0.8.3) · [Build environment / Версии пакетов сборки](requirements-build-0.8.1.txt)
 
 - [CPython 3.12.3](https://github.com/python/cpython/tree/v3.12.3)
 - [esptool 4.12.0](https://github.com/espressif/esptool/tree/v4.12.0)
@@ -22,10 +22,14 @@ Rebuild on Windows / Пересборка в Windows
 
 ```powershell
 python -m pip install -r requirements-build-0.8.1.txt
+$env:FLASHER_ONEDIR = '1'
 python -m PyInstaller --noconfirm --clean atomspectra-waterfall-esp32-flasher.spec
 ```
 
-### Состав 0.8.2 / Components of 0.8.2
+Распакуйте ZIP целиком. EXE и папка `_internal` должны находиться рядом.
+Extract the entire ZIP. Keep the executable and `_internal` in the same directory.
+
+### Состав 0.8.3 / Components of 0.8.3
 
 | Назначение / Role | Компоненты / Components |
 | --- | --- |
@@ -33,6 +37,7 @@ python -m PyInstaller --noconfirm --clean atomspectra-waterfall-esp32-flasher.sp
 | Интерфейс / GUI | PySide6 6.11.2, shiboken6 6.11.2, Qt 6.11.2 |
 | Запись / Flashing | esptool 4.12.0, pyserial 3.5, esp_idf_nvs_partition_gen 0.3.0 |
 | Загрузка / Downloads | requests 2.34.2, urllib3 2.7.0, certifi 2026.7.22 |
+| Проверка подписи W38 / W38 signature verification | cryptography 50.0.1 |
 | Сборка / Packaging | PyInstaller 6.22.2, pyinstaller-hooks-contrib 2026.7 |
 
 Полный список закреплённых версий среды сборки приведён выше по ссылке Build environment. Образы плат поставляются в отдельных выпусках проектов.

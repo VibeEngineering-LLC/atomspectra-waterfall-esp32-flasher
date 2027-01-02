@@ -21,6 +21,8 @@ def build_wifi_nvs_image(
     password: str,
     size: int = 0x6000,
     extra_u8: tuple[tuple[str, int], ...] = (),
+    *,
+    preserve_ssid: bool = False,
 ) -> bytes:
     """
     Создает образ раздела NVS ESP-IDF в памяти.
@@ -38,7 +40,8 @@ def build_wifi_nvs_image(
         WifiNvsError: При некорректных входных данных или ошибке генерации.
     """
     # Валидация SSID
-    ssid = ssid.strip()
+    if not preserve_ssid:
+        ssid = ssid.strip()
     if not ssid:
         raise WifiNvsError("SSID не задан")
     if len(ssid.encode("utf-8")) > 32:

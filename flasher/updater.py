@@ -27,6 +27,7 @@ class FirmwareRelease(NamedTuple):
     tag: str
     assets: tuple[FirmwareAsset, ...]
     body: str
+    prerelease: bool = False
 
 
 class NetworkError(Exception):
@@ -71,7 +72,7 @@ def _parse_release(data: dict) -> FirmwareRelease:
         if isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
             sha256 = digest[7:].lower()
         assets.append(FirmwareAsset(name, url, size, sha256))
-    return FirmwareRelease(tag, tuple(assets), body)
+    return FirmwareRelease(tag, tuple(assets), body, bool(data.get("prerelease")))
 
 
 _SUMS_LINE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$")
@@ -93,7 +94,13 @@ def _apply_sums(release: FirmwareRelease, asset_name: str, sums_name: str) -> Fi
     sums_asset = next((a for a in release.assets if a.name == sums_name), None)
     if sums_asset is None:
         return None
-    sums = parse_sha256sums(fetch_text_asset(sums_asset))
+    text = fetch_text_asset(sums_asset)
+    if asset_name == "atomfast-f1-w38.factory.bin":
+        if any(sum(a.name == name for a in release.assets) != 1 for name in (asset_name, sums_name)):
+            return None
+        if sum(asset_name in parse_sha256sums(line) for line in text.splitlines()) != 1:
+            return None
+    sums = parse_sha256sums(text)
     if asset_name not in sums:
         return None
     assets = tuple(a._replace(sha256=sums.get(a.name, "")) for a in release.assets)
@@ -108,8 +115,8 @@ def fetch_releases(owner_repo: str, asset_name: str,
 
     Порядок — как отдаёт GitHub API (новые первыми). Берутся только
     последние 30 релизов (одна страница API, без пагинации). Драфты API
-    не отдаёт без аутентификации; prerelease не отфильтровываем —
-    прошивальщик показывает всё, что реально можно прошить.
+    не отдаёт без аутентификации. Флаг prerelease сохраняется в каждом выпуске.
+    Окно фильтрует готовый список локально и по умолчанию скрывает пререлизы.
     """
     url = GITHUB_API_LIST.format(owner_repo=owner_repo)
     try:

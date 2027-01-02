@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QSettings, QThread, Signal, QUrl
+from PySide6.QtCore import Qt, QSettings, QSignalBlocker, QThread, Signal, QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QFont
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QHBoxLayout,
-                               QLabel, QLineEdit, QMainWindow, QMessageBox,
+                               QFileDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton,
                                QVBoxLayout, QWidget)
 
@@ -16,7 +17,7 @@ from . import __version__
 from .journal import Journal
 from .ports import list_candidates, pick_default
 from .esphome_nvs_ui import EsphomeNvsMixin
-from .projects import Project, all_projects, RADEX_ERASE_WARNING
+from .projects import Project, all_projects, RADEX_ERASE_WARNING, W38
 from .selection import SelectionError, build_segments, select_assets
 from .worker import FlashWorker, RebootWorker
 from .updater import (FirmwareRelease, NetworkError, ReleaseFormatError, ReleaseNotFoundError,
@@ -86,7 +87,13 @@ class DownloadWorker(QThread, EsphomeNvsMixin):
             if not self.update:
                 from .factory import required_bytes
                 try:
-                    required_bytes(project, paths[0].read_bytes())
+                    original = paths[0].read_bytes()
+                    if project.key == W38:
+                        from hashlib import sha256
+                        if (original[0x9000:0xf000] != b"\xff" * 0x6000 or
+                                sha256(original).hexdigest() != checked[0].expected_sha256):
+                            raise ValueError("W38 checksum or NVS")
+                    required_bytes(project, original)
                 except Exception as exc:
                     raise ValueError("Заводской образ повреждён или несовместим с профилем.") from exc
         except Exception as exc:
@@ -101,7 +108,7 @@ class DownloadWorker(QThread, EsphomeNvsMixin):
             except Exception:
                 self.log.emit("[wifi] Не удалось загрузить ключ настроек Wi-Fi.")
         try:
-            if self.wifi:
+            if self.wifi and project.key != W38:
                 QSettings("VibeEngineering-LLC", "esp32-flasher").setValue("wifi/last_ssid", self.wifi[0])
             if self.wifi and project.wifi_nvs_offset is not None:
                 from .wifi_flash import prepare_wifi_nvs
@@ -131,7 +138,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"AtomSpectra Waterfall Flasher {__version__}")
-        self.resize(720, 460)
+        self.resize(750, 530)
         self._worker: FlashWorker | None = None
         self._journal = Journal()
         self._md5_mismatch = False
@@ -147,9 +154,37 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         cw = QWidget()
         self.setCentralWidget(cw)
         root = QVBoxLayout(cw)
+        root.setContentsMargins(18, 14, 18, 16)
+        root.setSpacing(8)
+        self.setStyleSheet("""
+            QMainWindow { background: #f4f6fa; }
+            QLabel, QCheckBox { color: #203249; }
+            QLabel[heading="true"] { color: #344d6c; font-weight: 600; }
+            QCheckBox:disabled, QLabel:disabled { color: #64758b; }
+            QComboBox, QLineEdit, QPlainTextEdit, QPushButton {
+                background: white; color: #182c44; border: 1px solid #b9c6d6;
+                border-radius: 5px; padding: 4px 8px;
+            }
+            QComboBox, QLineEdit, QPushButton { min-height: 20px; }
+            QComboBox:disabled, QLineEdit:disabled, QPushButton:disabled {
+                background: #e8edf3; color: #637287; border-color: #d6dfe9;
+            }
+            QPushButton:hover:enabled { background: #e6effc; }
+            QPushButton:focus, QComboBox:focus, QLineEdit:focus { border-color: #1258ad; }
+            QPushButton#install { background: #165fbe; color: white; border: 2px solid #165fbe; }
+            QPushButton#install:hover { background: #104f9f; }
+            QPushButton#install:focus { border-color: #092f62; }
+            QPushButton#install:disabled { background: #d8e1ed; color: #52637a; border-color: #d8e1ed; }
+            QProgressBar { background: #e4ebf5; color: #183656; text-align: center;
+                           min-height: 24px; border-radius: 4px; }
+            QProgressBar::chunk { background: #99c9fc; border-radius: 4px; }
+        """)
+        root.addWidget(self._heading("Прошивка и подключение"))
         self._build_row_project(root)
         self._build_row_firmware(root)
         self._build_row_port(root)
+        root.addSpacing(3)
+        root.addWidget(self._heading("Параметры установки"))
         self._build_row_erase(root)
         self._build_row_reboot(root)
         self._build_row_wifi(root)
@@ -157,50 +192,71 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self._build_row_install(root)
         self._build_row_progress(root)
         self._build_log(root)
-        self._refresh_ports()
+        self._refresh_ports(initial=True)
         self._on_project_changed(0)
 
-    def _build_row_project(self, root: QVBoxLayout) -> None:
+    @staticmethod
+    def _heading(text):
+        label = QLabel(text)
+        label.setProperty("heading", True)
+        return label
+
+    @staticmethod
+    def _field_row(root, text):
         row = QHBoxLayout()
-        row.addWidget(QLabel("Проект:"))
+        label = QLabel(text)
+        label.setMinimumWidth(label.fontMetrics().horizontalAdvance("COM-порт:") + 6)
+        row.addWidget(label)
+        root.addLayout(row)
+        return row
+
+    def _build_row_project(self, root: QVBoxLayout) -> None:
+        row = self._field_row(root, "Проект:")
         self.cbo_project = QComboBox()
         for p in self._projects:
             self.cbo_project.addItem(p.title, p)
         self.cbo_project.currentIndexChanged.connect(self._on_project_changed)
         row.addWidget(self.cbo_project, 1)
-        root.addLayout(row)
 
     def _build_row_firmware(self, root: QVBoxLayout) -> None:
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Версия:"))
+        row = self._field_row(root, "Версия:")
         self.cbo_version = QComboBox()
+        self.cbo_version.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.cbo_version.setEnabled(False)
         self.cbo_version.currentIndexChanged.connect(self._on_version_changed)
         row.addWidget(self.cbo_version, 1)
+        self.chk_prerelease = QCheckBox("Показывать пререлизы")
+        self.chk_prerelease.toggled.connect(self._show_versions)
+        row.addWidget(self.chk_prerelease)
         self.lbl_firmware = QLabel("загрузка...")
         row.addWidget(self.lbl_firmware)
-        root.addLayout(row)
+        self.btn_retry = QPushButton("Повторить")
+        self.btn_retry.setToolTip("Загрузить список версий с GitHub ещё раз")
+        self.btn_retry.clicked.connect(self._load_versions)
+        self.btn_retry.hide()
+        row.addWidget(self.btn_retry)
 
     def _build_row_port(self, root: QVBoxLayout) -> None:
-        row = QHBoxLayout()
-        row.addWidget(QLabel("COM-порт:"))
+        row = self._field_row(root, "COM-порт:")
         self.cbo_port = QComboBox()
+        self.cbo_port.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.cbo_port.setPlaceholderText("Нет доступных портов")
+        self.cbo_port.currentIndexChanged.connect(lambda _: self._refresh_install())
         row.addWidget(self.cbo_port, 1)
         row.addWidget(QLabel("Скорость, бод:"))
         self.cbo_baud = QComboBox()
         for baud in (921600, 460800, 230400, 115200):
             self.cbo_baud.addItem(str(baud), baud)
         row.addWidget(self.cbo_baud)
-        btn = self.btn_refresh = QPushButton("Обновить")
+        btn = self.btn_refresh = QPushButton("Обновить порты")
         btn.clicked.connect(self._refresh_ports)
         row.addWidget(btn)
-        root.addLayout(row)
 
     def _build_row_erase(self, root: QVBoxLayout) -> None:
         row = QHBoxLayout()
         self.chk_erase = QCheckBox(
-            "Полный сброс перед прошивкой "
-            "(стереть настройки WiFi, ~30-60с дольше)")
+            "Полный сброс (стереть все данные)")
+        self.chk_erase.setToolTip("Стираются и настройки Wi-Fi. Займёт ещё около 30–60 с.")
         self.chk_erase.setChecked(False)
         row.addWidget(self.chk_erase)
         # #RADEX-186 шаг Б: обновление БЕЗ потери настроек. Полный образ идёт
@@ -208,8 +264,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         # заново выбрать сеть и прибор (W-065). Для проектов, у которых в
         # релизе есть отдельный файл приложения, здесь появляется выбор.
         self.chk_update = QCheckBox(
-            "Обновление: сохранить настройки "
-            "(сеть и параметры прибора останутся)")
+            "Обновить с сохранением настроек")
         self.chk_update.setChecked(False)
         self._leaving_update = False
         self.chk_update.toggled.connect(self._track_update)
@@ -223,6 +278,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
 
     def _track_update(self, checked):
         self._leaving_update = not checked
+        self.row_wifi.setEnabled(not checked and not self._busy)
 
     def _build_row_reboot(self, root: QVBoxLayout) -> None:
         # Опциональный шаг для проектов с pre_flash_http_reboot=True
@@ -254,7 +310,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.row_wifi = QWidget()
         row = QHBoxLayout(self.row_wifi)
         row.setContentsMargins(0, 0, 0, 0)
-        self.chk_wifi = QCheckBox("Записать домашнюю сеть в плату (без настройки с телефона)")
+        self.chk_wifi = QCheckBox("Записать Wi-Fi в плату")
         self.chk_wifi.setChecked(True)
         self._wifi_requested = True
         self.chk_wifi.toggled.connect(self._remember_wifi_choice)
@@ -274,7 +330,6 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.txt_wifi_pass.setMaximumWidth(200)
         self.txt_wifi_pass.setEchoMode(QLineEdit.EchoMode.Password)
         row.addWidget(self.txt_wifi_pass)
-        row.addStretch(1)
         root.addWidget(self.row_wifi)
         self.row_wifi.setVisible(False)
         self.lbl_wifi_hint = QLabel("")
@@ -331,6 +386,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
     def _build_row_install(self, root: QVBoxLayout) -> None:
         row = QHBoxLayout()
         self.btn_install = QPushButton("Установить")
+        self.btn_install.setObjectName("install")
         self.btn_install.setMinimumHeight(44)
         f = QFont()
         f.setBold(True)
@@ -341,7 +397,6 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.btn_log = QPushButton("Открыть журнал")
         self.btn_log.setEnabled(False)
         self.btn_log.clicked.connect(self._open_log)
-        row.addWidget(self.btn_log)
         root.addLayout(row)
 
     def _build_row_progress(self, root: QVBoxLayout) -> None:
@@ -349,18 +404,49 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.setTextVisible(True)
-        self.progress.setFormat("готов")
+        self.progress.setFormat("Загрузка версий…")
         root.addWidget(self.progress)
 
     def _build_log(self, root: QVBoxLayout) -> None:
+        header = QHBoxLayout()
+        header.addWidget(self._heading("Журнал"), 1)
+        header.addWidget(self.btn_log)
+        self.btn_save_log = QPushButton("Сохранить как…")
+        self.btn_save_log.clicked.connect(self._save_log_as)
+        header.addWidget(self.btn_save_log)
+        root.addLayout(header)
         self.txt_log = QPlainTextEdit()
         self.txt_log.setReadOnly(True)
+        self.txt_log.textChanged.connect(self._refresh_save_log)
+        self._refresh_save_log()
         # Файл может отказать на последней строке. В окне нужна вся попытка.
         self.txt_log.setMaximumBlockCount(0)
         mono = QFont("Consolas", 9)
         mono.setStyleHint(QFont.Monospace)
         self.txt_log.setFont(mono)
         root.addWidget(self.txt_log, 1)
+
+    def _refresh_save_log(self):
+        self.btn_save_log.setEnabled(not self._busy and not self.txt_log.document().isEmpty())
+
+    def _save_log_as(self):
+        text = self.txt_log.toPlainText()
+        if self._busy or not text:
+            return
+        name, _ = QFileDialog.getSaveFileName(self, "Сохранить журнал", "AtomSpectra.log",
+                                              "Журнал (*.log)")
+        if not name:
+            return
+        target = Path(name)
+        try:
+            if not target.suffix:
+                target = target.with_suffix(".log")
+            with target.open("xb") as output:
+                output.write(text.encode("utf-8"))
+        except FileExistsError:
+            QMessageBox.warning(self, "Журнал", "Файл уже существует. Выберите другое имя для журнала.")
+        except (OSError, RuntimeError, ValueError) as exc:
+            QMessageBox.warning(self, "Журнал", f"Не удалось сохранить журнал.\n{exc}")
 
     def _open_log(self) -> None:
         path = self._journal.path
@@ -395,20 +481,23 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
                 self.progress.setValue(v)
                 self.progress.setFormat(f"{v}%")
 
-    def _refresh_ports(self) -> None:
-        self.cbo_port.clear()
+    def _refresh_ports(self, *, initial: bool = False) -> None:
         items = list_candidates()
-        for pi in items:
-            if pi.is_blacklisted:
-                continue
-            self.cbo_port.addItem(pi.display, pi)
-        default = pick_default(items)
-        if default is not None:
-            for i in range(self.cbo_port.count()):
-                if self.cbo_port.itemData(i).device == default.device:
-                    self.cbo_port.setCurrentIndex(i)
-                    break
+        selected = pick_default(items) if initial else self.cbo_port.currentData()
+        with QSignalBlocker(self.cbo_port):
+            self.cbo_port.clear()
+            index = -1
+            for pi in items:
+                if pi.is_blacklisted:
+                    continue
+                if selected and pi.device == selected.device:
+                    index = self.cbo_port.count()
+                self.cbo_port.addItem(pi.display, pi)
+            self.cbo_port.setPlaceholderText("Выберите COM-порт" if self.cbo_port.count()
+                                             else "Нет доступных портов")
+            self.cbo_port.setCurrentIndex(index)
         self.btn_refresh.setToolTip(f"Показано портов {self.cbo_port.count()} из {len(items)}")
+        self._refresh_install()
 
     def _start_thread(self, thread):
         # Qt может доставить результат до полного завершения run().
@@ -430,13 +519,15 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         if prj is None:
             return
         self._release = None
+        self._releases: list[FirmwareRelease] = []
         self._partial_list = False
         self._release_key = None
         if self._fetch_worker is not None:
             self._fetch_worker.requestInterruption()
         self._fetch_worker = None
-        self.chk_erase.setChecked(False)
         self.chk_update.setChecked(False)
+        self.chk_erase.setChecked(prj.key == W38)
+        self.chk_erase.setEnabled(prj.key != W38)
         self.cbo_version.blockSignals(True)
         self.cbo_version.clear()
         self.cbo_version.blockSignals(False)
@@ -462,8 +553,18 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.chk_update.setVisible(prj.supports_update)
         if not prj.supports_update:
             self.chk_update.setChecked(False)
+        self._load_versions()
+
+    def _load_versions(self):
+        prj = self.cbo_project.currentData()
+        if self._busy or not prj:
+            return
+        self.btn_retry.hide()
+        self.progress.setValue(0)
+        self.progress.setFormat("Загрузка версий…")
         if not prj.github_repo:
             self.lbl_firmware.setText("-")
+            self.progress.setFormat("Нет источника прошивок")
             return
         self.lbl_firmware.setText("загрузка...")
         self._fetch_worker = FetchWorker(prj.github_repo, prj.factory_asset_name,
@@ -489,22 +590,39 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         if not releases_list:
             self._on_fetch_error("пустой список релизов", "missing")
             return
+        self._releases = releases_list
+        self._partial_list = bool(self._fetch_worker and self._fetch_worker.skipped)
+        self._release_key = self.cbo_project.currentData().key
+        self._show_versions()
+
+    def _show_versions(self) -> None:
+        if self._busy or not self._releases:
+            return
+        visible = [r for r in self._releases if self.chk_prerelease.isChecked() or not r.prerelease]
         self.cbo_version.blockSignals(True)
         self.cbo_version.clear()
-        self._partial_list = bool(self._fetch_worker and self._fetch_worker.skipped)
-        for i, rel in enumerate(releases_list):
-            label = rel.tag + (" (последняя доступная)" if i == 0 and not self._partial_list else "")
+        for i, rel in enumerate(visible):
+            label = rel.tag + (" (пререлиз)" if rel.prerelease else "")
+            if i == 0 and not self._partial_list:
+                label += " (последняя доступная)"
             self.cbo_version.addItem(label, rel)
-        self.cbo_version.setCurrentIndex(0)
+        if visible:
+            self.cbo_version.setCurrentIndex(visible.index(self._release) if self._release in visible else 0)
         self.cbo_version.blockSignals(False)
-        self.cbo_version.setEnabled(True)
-        self._release_key = self.cbo_project.currentData().key
-        self._release = releases_list[0]
+        self.cbo_version.setEnabled(bool(visible))
+        self._release = self.cbo_version.currentData()
         self._refresh_wifi_availability()
-        self.lbl_firmware.setText(f"релизов: {len(releases_list)}")
+        if not visible:
+            summary = "Только пререлизы"
+            if self._partial_list:
+                summary += " (список неполный)"
+            self.lbl_firmware.setText(summary)
+            self.lbl_firmware.setToolTip("Включите «Показывать пререлизы».")
+            self.progress.setFormat("Чтобы выбрать версию, включите «Показывать пререлизы»")
+            self.btn_install.setToolTip("")
         self._refresh_install()
 
-    def _refresh_install(self):
+    def _refresh_install(self, *, preserve_result=False):
         if self._busy or self._release is None:
             self.btn_install.setEnabled(False)
             return
@@ -517,8 +635,17 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             select_assets(project, self._release, self.chk_update.isChecked())
         except SelectionError as exc:
             reason = str(exc)
-        self.btn_install.setToolTip(reason)
-        self.btn_install.setEnabled(not reason)
+        if not self.cbo_port.count():
+            reason_port = "Подключите плату и нажмите «Обновить порты»"
+        elif self.cbo_port.currentData() is None:
+            reason_port = "Выберите COM-порт подключённой платы"
+        else:
+            reason_port = ""
+        if not preserve_result:
+            self.progress.setValue(0)
+            self.progress.setFormat(reason_port or reason or "Можно установить прошивку")
+        self.btn_install.setToolTip(reason_port or reason)
+        self.btn_install.setEnabled(not reason and not reason_port)
         summary = "Неполный комплект" if reason else f"релизов: {self.cbo_version.count()}"
         if self._partial_list:
             summary += " (список неполный)"
@@ -538,6 +665,11 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             return
         self._release_key = None
         self._release = None
+        self._releases = []
+        self._partial_list = False
+        self.cbo_version.clear()
+        self.cbo_version.setEnabled(False)
+        self.btn_install.setToolTip("")
         self._refresh_wifi_availability()
         title, hint = {
             "missing": ("Нет подходящего выпуска", "Проверьте проект и наличие файлов и контрольных сумм в выпуске."),
@@ -545,9 +677,30 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             "network": ("Ошибка доступа к GitHub", "Проверьте подключение и доступ к GitHub."),
         }[kind]
         self.lbl_firmware.setText(title)
-        self.lbl_firmware.setToolTip(msg)
-        if not self._busy and self._journal.path is None and not self._journal.failed:
-            self.txt_log.appendPlainText(f"[fetch] {title}: {msg}")
+        self.progress.setFormat(title)
+        self.btn_retry.show()
+        self.lbl_firmware.setToolTip(self._redact(msg))
+        if not self._busy:
+            journal = Journal()
+            journal.begin(prefix="fetch")
+            lines = [
+                f"AtomSpectra Waterfall Flasher {__version__}",
+                f"Проект: {self.cbo_project.currentData().title}",
+                self._redact(f"[fetch] {title}: {msg}"),
+            ]
+            for line in lines:
+                journal.append(line)
+            journal.close()
+            if not self._journal.failed:
+                self._journal = journal
+                self.txt_log.setPlainText("\n".join(lines))
+                hint += "\n\n" + self._finish_log()
+                self.btn_log.setEnabled(not journal.failed)
+                self.btn_log.setToolTip(str(journal.path or ""))
+            elif not journal.failed:
+                hint += f"\n\nОшибка записана в {journal.path}"
+            else:
+                hint += "\n\nЗапись журнала недоступна. В окне остался текст предыдущей попытки."
         self.btn_install.setEnabled(False)
         QMessageBox.critical(self, title, hint)
 
@@ -572,7 +725,8 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         if not pi.is_esp_likely:
             r = QMessageBox.question(self, "Установка",
                                      f"Порт {pi.device} не похож на ESP.\n"
-                                     "Всё равно прошить?")
+                                     "Всё равно прошить?", QMessageBox.Yes | QMessageBox.No,
+                                     QMessageBox.No)
             if r != QMessageBox.Yes:
                 self.btn_install.setEnabled(True)
                 return
@@ -603,18 +757,32 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             return
         # erase_flash стирает весь чип, включая разделы данных - только после явного «да».
         erase = self.chk_erase.isChecked()
+        if prj.key == W38 and (not erase or self.chk_update.isChecked()):
+            self._refresh_install()
+            QMessageBox.warning(self, "W38", "Требуется полный сброс с подтверждением.")
+            return
         warning = (prj.erase_warning or RADEX_ERASE_WARNING) if erase else prj.factory_warning
         wifi = mac = False
         ssid = ""
         if not want_update:
             from .nvs_warnings import nvs_warning_lines, needs_empty_password_confirm
-            ssid = self.txt_wifi_ssid.text().strip()
+            ssid = self.txt_wifi_ssid.text()
+            if prj.key != W38:
+                ssid = ssid.strip()
             wants_wifi = (prj.supports_esphome_wifi or prj.wifi_nvs_offset is not None) and self.chk_wifi.isChecked()
             if wants_wifi and self.txt_wifi_pass.text() and not ssid:
                 self._refresh_install()
                 QMessageBox.warning(self, "Wi-Fi", "Введите имя сети или отключите запись Wi-Fi.")
                 return
             wifi = wants_wifi and bool(ssid)
+            if prj.key == W38 and wants_wifi:
+                from .w38 import validate_wifi
+                try:
+                    validate_wifi(ssid, self.txt_wifi_pass.text())
+                except ValueError as exc:
+                    self._refresh_install()
+                    QMessageBox.warning(self, "Wi-Fi", str(exc))
+                    return
             mac = prj.supports_esphome_mac and bool(self.txt_mac.text().strip())
             notices = []
             if self._leaving_update and not erase:
@@ -632,12 +800,15 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
                                "Сеть, адрес прибора и другие настройки могут быть потеряны.")
             if (prj.supports_esphome_wifi and wifi) or mac:
                 notices.extend(line.removeprefix("[nvs] ") for line in nvs_warning_lines(wifi, mac))
-            if needs_empty_password_confirm(ssid, self.txt_wifi_pass.text(), wifi):
+            if (needs_empty_password_confirm(ssid, self.txt_wifi_pass.text(), wifi)
+                    or (prj.key == W38 and wifi and not self.txt_wifi_pass.text())):
                 notices.append("Пароль Wi-Fi пуст. Продолжайте только для открытой сети.")
             if notices:
                 warning = "\n\n".join(notices + [warning or "Продолжить?"])
         if not want_update and warning:
             title = "Полный сброс" if erase else "Установка полного образа"
+            if erase:
+                warning = f"Проект: {prj.title}\nПорт: {pi.device}\n\n{warning}"
             r = QMessageBox.question(self, title, warning,
                                      QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if r != QMessageBox.Yes:
@@ -666,6 +837,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.row_wifi.setEnabled(False)
         self._log(f"AtomSpectra Waterfall Flasher {__version__} • {self.cbo_baud.currentData()} бод")
         self.cbo_project.setEnabled(False)
+        self.chk_prerelease.setEnabled(False)
         self.cbo_version.setEnabled(False)
         self.cbo_port.setEnabled(False)
         self.chk_erase.setEnabled(False)
@@ -755,16 +927,18 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
     def _restore_controls(self) -> None:
         self._busy = False
         self.btn_refresh.setEnabled(True)
+        self._refresh_save_log()
         self.row_mac.setEnabled(True)
         self.cbo_baud.setEnabled(True)
-        self.row_wifi.setEnabled(True)
+        self.row_wifi.setEnabled(not self.chk_update.isChecked())
         self.btn_log.setEnabled(self._journal.path is not None and not self._journal.failed)
         self.btn_log.setToolTip(str(self._journal.path or ""))
-        self.btn_install.setEnabled(True)
         self.cbo_project.setEnabled(True)
-        self.cbo_version.setEnabled(True)
+        self.chk_prerelease.setEnabled(True)
+        self.cbo_version.setEnabled(self.cbo_version.count() > 0)
+        self._refresh_install(preserve_result=True)
         self.cbo_port.setEnabled(True)
-        self.chk_erase.setEnabled(True)
+        self.chk_erase.setEnabled(self.cbo_project.currentData().key != W38)
         self.chk_update.setEnabled(True)
         self.row_reboot.setEnabled(True)
 

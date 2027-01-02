@@ -118,6 +118,7 @@ RADEX_ERASE_WARNING = (
 
 
 # Реестр проектов
+W38 = "atomfast-f1-w38"
 PROJECT_REGISTRY = {
     # Radex MR107ion (радон), ESP-IDF, плата ESP32-S3-DevKitC-1 N16R8. Две сборки
     # прошивки в одном релизе: USB (основная, без Bluetooth) и прежняя универсальная
@@ -215,7 +216,7 @@ PROJECT_REGISTRY = {
     ),
     "atomspectra-waterfall-esp32": Project(
         key="atomspectra-waterfall-esp32",
-        title="AtomSpectra (водопад ESP32-S3)",
+        title="AtomSpectra (водопад) — Espressif ESP32-S3-DevKitC-1 N16R8",
         chip="esp32s3",
         flash_mode="dio",
         flash_freq="80m",
@@ -228,6 +229,9 @@ PROJECT_REGISTRY = {
         factory_asset_name="firmware.factory.bin",
         segments_from_factory=True,
         pre_flash_http_reboot=True,
+        wifi_nvs_offset=0x9000,
+        wifi_nvs_size=0x6000,
+        wifi_nvs_extra_u8=(("unver", 1),),
     ),
     "atomspectra-waveshare-s3-eth": Project(
         key="atomspectra-waveshare-s3-eth",
@@ -352,6 +356,22 @@ PROJECT_REGISTRY = {
         before="default_reset", after="hard_reset", stub=True, segments=(),
         github_repo="VibeEngineering-LLC/atomtex-esp32",
         factory_asset_name="firmware.factory.bin", segments_from_factory=True,
+    ),
+    W38: Project(
+        key=W38, title="AtomFast Gateway (Espressif ESP32-S3-DevKitC-1-N32R16V v1.1)",
+        chip="esp32s3", flash_mode="keep", flash_freq="keep", flash_size="32MB",
+        required_flash=32 << 20, before="default_reset", after="hard_reset", stub=True,
+        segments=(), segments_from_factory=True, factory_asset_name="atomfast-f1-w38.factory.bin",
+        github_repo="VibeEngineering-LLC/atomfast-esp32", sums_asset_name="SHA256SUMS.txt",
+        wifi_nvs_offset=0x9000, wifi_nvs_size=0x6000,
+        app_offset=0x40000, app_capacity=0x500000, ota_slot_subtypes=(16, 17),
+        otadata_capacity=0x2000,
+        erase_warning=(
+            "Первая установка AtomFast F1 W38. Сверьте маркировку платы "
+            "Espressif ESP32-S3-DevKitC-1-N32R16V v1.1. Будут удалены прошивка, "
+            "все настройки и история измерений. Восстановить их из комплекта нельзя.\n\n"
+            "Стереть всю память и установить W38?"
+        ),
     ),
 }
 

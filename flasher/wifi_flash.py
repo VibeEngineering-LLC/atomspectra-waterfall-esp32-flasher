@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import dataclasses
+from hashlib import sha256
 import os
 import shutil
 import tempfile
 from pathlib import Path
 
-from .projects import FlashSegment, Project
+from .projects import FlashSegment, Project, W38
 from .wifi_nvs import CLEANUP_WARNING, SettingsCleanupError, WifiNvsError, build_wifi_nvs_image
 
 SECRET_DIR_PREFIXES = ("wifi_nvs_", "esphome_nvs_")
@@ -160,17 +161,31 @@ def prepare_wifi_nvs(prj: Project, ssid: str, password: str, log) -> Project:
     if prj.wifi_nvs_offset is None:
         return prj
 
-    ssid = ssid.strip()
+    if prj.key != W38:
+        ssid = ssid.strip()
     if not ssid:
         return prj
 
     try:
-        image = build_wifi_nvs_image(ssid, password, prj.wifi_nvs_size, prj.wifi_nvs_extra_u8)
+        if prj.key == W38:
+            from .w38 import validate_wifi
+            validate_wifi(ssid, password)
+            source, = prj.segments
+            original = source.path.read_bytes()
+            if (source.offset or sha256(original).hexdigest() != source.expected_sha256
+                    or original[0x9000:0xf000] != b"\xff" * 0x6000):
+                raise WifiNvsError("W38 factory")
+            image = build_wifi_nvs_image(ssid, password, preserve_ssid=True)
+            expected = sha256(original[:0x9000] + image + original[0xf000:]).hexdigest()
+        else:
+            image = build_wifi_nvs_image(ssid, password, prj.wifi_nvs_size, prj.wifi_nvs_extra_u8)
         segs = apply_wifi_nvs(prj.segments, prj.wifi_nvs_offset, image)
+        if prj.key == W38:
+            segs = (dataclasses.replace(segs[0], expected_sha256=expected),)
     except SettingsCleanupError:
         log(CLEANUP_WARNING)
         return prj
-    except (WifiNvsError, OSError) as e:
+    except (WifiNvsError, OSError, ValueError) as e:
         log(f"[wifi] не записываю сеть ({type(e).__name__}). Проверьте параметры Wi-Fi и доступ к временной папке.")
         return prj
 

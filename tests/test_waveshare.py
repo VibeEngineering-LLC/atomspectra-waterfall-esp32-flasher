@@ -13,6 +13,16 @@ p = PROJECT_REGISTRY["atomspectra-waveshare-s3-eth"]
 generic = PROJECT_REGISTRY["atomspectra-waterfall-esp32"]
 
 
+def test_waterfall_wifi_nvs_profile():
+    assert generic.wifi_nvs_offset == 0x9000
+    assert generic.wifi_nvs_size == 0x6000
+    assert generic.wifi_nvs_extra_u8 == (("unver", 1),)
+    assert generic.title == "AtomSpectra (водопад) — Espressif ESP32-S3-DevKitC-1 N16R8"
+    assert generic.pre_flash_http_reboot and generic.flash_size == "detect"
+    assert generic.required_flash == 0 and generic.stub
+    assert p.wifi_nvs_offset is None and p.required_flash == 16 << 20
+
+
 def test_board_specific_factory_only():
     assert not p.supports_update and p.pre_flash_http_reboot
     assert p.github_repo == generic.github_repo

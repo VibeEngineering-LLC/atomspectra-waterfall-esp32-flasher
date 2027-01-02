@@ -3,7 +3,7 @@ import hashlib
 import io
 import struct
 
-from .projects import Project
+from .projects import Project, W38
 
 
 def verify_image(project: Project, data: bytes) -> None:
@@ -34,6 +34,9 @@ def verify_update(project: Project) -> None:
 
 
 def required_bytes(project: Project, data: bytes) -> int:
+    if project.key == W38:
+        from .w38 import verify_factory
+        verify_factory(data)
     boot = 0x1000 if project.chip == "esp32" else 0
     verify_image(project, data[boot:0x8000])
     table = data[0x8000:0x9000]

@@ -46,9 +46,11 @@ def window(monkeypatch, tmp_path):
 def install(w):
     w.btn_install.click()
     assert not w.cbo_baud.isEnabled() and not w.row_wifi.isEnabled()
+    assert not w.chk_prerelease.isEnabled()
     assert w._worker.wait(3000)
     ui.QApplication.processEvents()
     assert w.cbo_baud.isEnabled() and w.row_wifi.isEnabled()
+    assert w.chk_prerelease.isEnabled()
 
 
 @pytest.mark.parametrize("baud", [921600, 460800, 230400, 115200])
@@ -74,7 +76,7 @@ def test_baud_md5_and_next_attempt(window, monkeypatch, baud):
     assert calls == [min(baud, 460800), baud]
     first = w._journal.path
     log = first.read_text(encoding="utf-8")
-    assert "0.8.2" in log and "Flash md5: def" in log and "Проверка MD5" in log
+    assert ui.__version__ in log and "Flash md5: def" in log and "Проверка MD5" in log
     assert "test-Secret-42" not in log + w.txt_log.toPlainText()
     assert "MD5" in messages[-1] and str(first) in messages[-1]
     assert ("меньшую скорость" in messages[-1]) == (baud > 115200)
@@ -104,6 +106,90 @@ def test_success_and_download_error(window, monkeypatch):
     log = w._journal.path.read_text(encoding="utf-8")
     assert "offline" in log and "test-Secret-42" not in log + messages[-1]
     assert w.btn_log.isEnabled() and w.cbo_baud.isEnabled()
+
+
+def test_fetch_log_separate_and_redacted(window, monkeypatch):
+    w, _ = window
+    install(w)
+    first = w._journal.path
+    original = first.read_bytes()
+    w._on_fetch_error("сбой test-Secret-42", "network")
+    path = w._journal.path
+    assert path != first and first.read_bytes() == original
+    text = path.read_text(encoding="utf-8")
+    assert path.suffix == ".log" and text.rstrip() == w.txt_log.toPlainText()
+    assert ui.__version__ in text and w.cbo_project.currentData().title in text
+    assert "сбой [скрыто]" in text and "test-Secret-42" not in text + w.lbl_firmware.toolTip()
+    opened = []
+    monkeypatch.setattr(ui.QDesktopServices, "openUrl", lambda url: opened.append(url) or True)
+    w.btn_log.click()
+    assert Path(opened[0].toLocalFile()) == path
+
+
+def test_fetch_during_install_keeps_log(window, tmp_path):
+    w, _ = window
+    w._busy = True
+    w._journal.begin()
+    w._log("active")
+    path = w._journal.path
+    try:
+        assert not w.btn_save_log.isEnabled()
+        w._on_fetch_error("late", "network")
+        w._log("done")
+        assert w._journal.path == path and path.read_text(encoding="utf-8") == "active\ndone\n"
+        assert list(tmp_path.rglob("*.log")) == [path]
+    finally:
+        w._journal.close()
+        w._busy = False
+
+
+def test_export_visible_log(window, monkeypatch, tmp_path):
+    w, messages = window
+    assert not w.btn_save_log.isEnabled()
+    w._on_fetch_error("сбой", "network")
+    source = w._journal.path
+    original = source.read_bytes()
+    text = w.txt_log.toPlainText()
+    target = tmp_path / "копия.log"
+    choices = iter(["", str(source), str(tmp_path / "mock.bin" / "bad.log"), str(target)])
+    monkeypatch.setattr(ui.QFileDialog, "getSaveFileName", lambda *args: (next(choices), ""))
+    count = len(messages)
+    w.btn_save_log.click()
+    assert len(messages) == count
+    for _ in range(2):
+        w.btn_save_log.click()
+        count += 1
+        assert len(messages) == count and w.txt_log.toPlainText() == text
+    w.btn_save_log.click()
+    assert target.read_text(encoding="utf-8") == text
+    assert source.read_bytes() == original and source == w._journal.path
+
+
+def test_export_refuses_existing_name_without_auto_log(window, monkeypatch, tmp_path):
+    w, messages = window
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "mock.bin"))
+    w._on_fetch_error("offline", "network")
+    assert w._journal.path is None
+    original = w.txt_log.toPlainText()
+    path = tmp_path / "existing.log"
+    path.write_bytes(b"previous log")
+    monkeypatch.setattr(ui.QFileDialog, "getSaveFileName", lambda *args: (str(path), ""))
+    count = len(messages)
+    w.btn_save_log.click()
+    assert path.read_bytes() == b"previous log" and len(messages) == count + 1
+    assert w.txt_log.toPlainText() == original and w.btn_save_log.isEnabled()
+
+
+def test_unsaved_fetch_export(window, monkeypatch, tmp_path):
+    w, _ = window
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "mock.bin"))
+    w._on_fetch_error("первая ошибка", "network")
+    text = w.txt_log.toPlainText()
+    assert "первая ошибка" in text and not w.btn_log.isEnabled()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    w._on_fetch_error("вторая ошибка", "network")
+    assert w.txt_log.toPlainText() == text and w.btn_save_log.isEnabled()
+    assert "вторая ошибка" in next(tmp_path.rglob("*.log")).read_text(encoding="utf-8")
 
 
 def test_unavailable_folder(window, monkeypatch, tmp_path):
@@ -216,6 +302,82 @@ def test_old_fetch_ignored_even_after_return_to_same_profile(window):
     assert messages and not w._busy and not w._journal.path
 
 
+def test_refresh_port_required(window, monkeypatch):
+    w, _ = window
+    candidates = ui.list_candidates()
+    monkeypatch.setattr(ui, "list_candidates", lambda: [])
+    w.btn_refresh.click()
+    assert not w.btn_install.isEnabled()
+    assert "Подключите" in w.progress.format()
+    monkeypatch.setattr(ui, "list_candidates", lambda: candidates)
+    w.btn_refresh.click()
+    assert w.cbo_port.currentIndex() == -1 and not w.btn_install.isEnabled()
+    w.cbo_port.setCurrentIndex(0)
+    assert w.btn_install.isEnabled()
+
+
+def test_refresh_keeps_device_then_requires_explicit_replacement(window, monkeypatch):
+    w, _ = window
+    w._on_fetch_done([FirmwareRelease("test", (FirmwareAsset(
+        w.cbo_project.currentData().factory_asset_name, "", 4, "a" * 64),), "")])
+    first = PortInfo("COM1", "CH340", True, False)
+    chosen = PortInfo("COM9", "CH340", True, False)
+    ports = [first, chosen]
+    monkeypatch.setattr(ui, "list_candidates", lambda: ports)
+    w.btn_refresh.click()
+    w.cbo_port.setCurrentIndex(1)
+    ports[:] = [first, PortInfo("COM2", "CH340", True, False),
+                PortInfo("COM9", "updated", True, False)]
+    w.btn_refresh.click()
+    assert w.cbo_port.currentData() == ports[-1] and w.btn_install.isEnabled()
+    ports.pop()
+    for _ in range(2):
+        w.btn_refresh.click()
+        assert w.cbo_port.currentIndex() == -1 and not w.btn_install.isEnabled()
+        assert "Выберите" in w.progress.format()
+    ports.append(chosen)
+    w.btn_refresh.click()
+    assert w.cbo_port.currentData() is None and not w.btn_install.isEnabled()
+    w.cbo_port.setCurrentIndex(0)
+    assert w.btn_install.isEnabled()
+
+
+def test_unknown_port_manual_selection_and_cancel(window, monkeypatch):
+    w, _ = window
+    w._on_fetch_done([FirmwareRelease("test", (FirmwareAsset(
+        w.cbo_project.currentData().factory_asset_name, "", 4, "a" * 64),), "")])
+    monkeypatch.setattr(ui, "list_candidates", lambda: [
+        PortInfo("COM4", "unknown", False, False), PortInfo("COM8", "audio", False, True)])
+    monkeypatch.setattr(w, "_start_flash", lambda *args: pytest.fail("cancelled"))
+    asked = []
+    monkeypatch.setattr(ui.QMessageBox, "question",
+                        lambda parent, title, msg, *args: asked.append(msg) or ui.QMessageBox.No)
+    w.btn_refresh.click()
+    assert w.cbo_port.count() == 1 and not w.btn_install.isEnabled()
+    w.cbo_port.setCurrentIndex(0)
+    assert w.btn_install.isEnabled()
+    w.btn_refresh.click()
+    assert w.cbo_port.currentData().device == "COM4"
+    w.btn_install.click()
+    assert len(asked) == 1 and "COM4" in asked[0] and "не похож" in asked[0]
+    assert w.btn_install.isEnabled() and not w._busy and not w._journal.path
+
+
+def test_retry_preserves_update_and_wifi(window):
+    w, _ = window
+    w.txt_wifi_ssid.setText("test-net")
+    w.chk_update.setChecked(True)
+    assert not w.row_wifi.isEnabled()
+    worker = w._fetch_worker
+    w._on_fetch_error("offline", "network")
+    assert "GitHub" in w.progress.format()
+    w.btn_retry.click()
+    assert w._fetch_worker is not worker and w.chk_update.isChecked()
+    assert not w.row_wifi.isEnabled() and not w.btn_install.isEnabled()
+    w.chk_update.setChecked(False)
+    assert w.row_wifi.isEnabled() and w.txt_wifi_ssid.text() == "test-net"
+
+
 def test_conflicting_modes_blocked(window):
     w, messages = window
     w.chk_erase.setChecked(True)
@@ -277,6 +439,42 @@ def test_fetch_dialog_categories(window, monkeypatch):
         w._fetch_worker.error.emit("diagnostic-" + kind, kind)
         assert "diagnostic-" + kind in w.txt_log.toPlainText()
     assert len(set(titles)) == 3
+
+
+def test_w38_github_confirmation_and_exact_ssid(window, monkeypatch):
+    from flasher.projects import PROJECT_REGISTRY, W38
+    w, messages = window
+    profile = PROJECT_REGISTRY[W38]
+    w.cbo_project.setCurrentIndex(w._projects.index(profile))
+    assert w.chk_erase.isChecked() and not w.chk_erase.isEnabled() and w.chk_update.isHidden()
+    monkeypatch.setattr(ui, "fetch_releases", lambda *a, **kw: (_ for _ in ()).throw(ui.ReleaseNotFoundError("W38")))
+    w._fetch_worker.run()
+    assert not w.btn_install.isEnabled() and messages
+    asset = FirmwareAsset(profile.factory_asset_name, "https://example.org/w38", 4, "b" * 64)
+    monkeypatch.setattr(ui, "fetch_releases", lambda *a, **kw: [FirmwareRelease("W38", (asset,), "")])
+    w.btn_retry.click()
+    w._fetch_worker.run()
+    assert w.btn_install.isEnabled()
+    w.chk_wifi.setChecked(True)
+    w.txt_wifi_ssid.setText(" net ")
+    w.txt_wifi_pass.clear()
+    asked = []
+    launched = []
+    monkeypatch.setattr(w, "_start_flash", lambda *args: launched.append(args))
+    monkeypatch.setattr(ui.QMessageBox, "question",
+                        lambda parent, title, msg, *args: asked.append(msg) or ui.QMessageBox.No)
+    w.btn_install.click()
+    assert not launched and "Пароль Wi-Fi пуст" in asked[0] and profile.erase_warning in asked[0]
+    assert profile.title in asked[0] and w.cbo_port.currentData().device in asked[0]
+    monkeypatch.setattr(ui.QMessageBox, "question", lambda *args: ui.QMessageBox.Yes)
+    w.txt_wifi_pass.setText("bad")
+    w.btn_install.click()
+    assert not launched
+    w.txt_wifi_pass.setText("password")
+    w.btn_install.click()
+    assert launched[0][3] == (" net ", "password")
+    w.cbo_project.setCurrentIndex(0)
+    assert w.chk_erase.isEnabled() and not w.chk_erase.isChecked()
 
 
 def test_esphome_empty_password_cancel(window, monkeypatch):
@@ -413,10 +611,49 @@ def test_slow_wifi_preparation(window, monkeypatch):
     assert not w._busy and "не начинались" in messages[-1]
 
 
+def test_prereleases_local_selection(window):
+    from flasher.updater import _parse_release
+
+    w, _ = window
+    preview = _parse_release({"tag_name": "next", "assets": [], "prerelease": True})
+    assert preview.prerelease
+    stable = w._release
+    worker = w._fetch_worker
+    w._on_fetch_done([preview, stable, stable._replace(tag="old")])
+    assert not w.chk_prerelease.isChecked()
+    assert w.cbo_version.count() == 2
+    w.cbo_version.setCurrentIndex(1)
+    w.chk_prerelease.click()
+    assert w._release.tag == "old"
+    assert "пререлиз" in w.cbo_version.itemText(0)
+    w.cbo_version.setCurrentIndex(0)
+    assert w._release == preview
+    w.chk_prerelease.click()
+    assert w._release == stable and w.btn_install.isEnabled()
+    assert w._fetch_worker is worker
+
+
+def test_only_prereleases_and_error(window):
+    w, _ = window
+    preview = w._release._replace(prerelease=True)
+    w._fetch_worker.skipped.append("other")
+    w._on_fetch_done([preview])
+    assert w._release is None and not w.btn_install.isEnabled()
+    assert "пререлиз" in w.lbl_firmware.text()
+    w.chk_prerelease.click()
+    assert w._release == preview and "неполный" in w.lbl_firmware.text()
+    w._on_fetch_error("offline", "network")
+    w.chk_prerelease.setChecked(False)
+    assert w.cbo_version.count() == 0 and not w.btn_install.isEnabled()
+    assert "GitHub" in w.lbl_firmware.text()
+
+
 def test_radoneye_esp32_only(window):
     w, _ = window
     w.cbo_project.setCurrentIndex(next(i for i, p in enumerate(w._projects)
                                        if p.key == "radon-gateway"))
+    w.chk_prerelease.setChecked(True)
+    assert w.cbo_version.count() == 0
     w._on_fetch_done([FirmwareRelease(tag, (), "") for tag in ("v0.1.1", "v0.1.0")])
     assert w.cbo_version.count() == 1 and w._release.tag == "v0.1.0"
 
