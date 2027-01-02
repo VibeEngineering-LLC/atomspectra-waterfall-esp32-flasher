@@ -17,6 +17,10 @@ THREAD_START = ui.QThread.start
 @pytest.fixture
 def window(monkeypatch, tmp_path):
     app = ui.QApplication.instance() or ui.QApplication([])
+    def unavailable(**kwargs):
+        raise OSError("synthetic unavailable port")
+
+    monkeypatch.setattr("flasher.discovery.serial.Serial", unavailable)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setattr(ui.FetchWorker, "start", lambda self: None)
     monkeypatch.setattr(ui.DownloadWorker, "start", ui.DownloadWorker.run)
@@ -750,3 +754,185 @@ def test_install_requires_positive_size(window, size, enabled):
     asset = FirmwareAsset(name, "", size, "a" * 64)
     w._on_fetch_done([FirmwareRelease("test", (asset,), "")])
     assert w.btn_install.isEnabled() == enabled
+
+
+def test_post_flash_search(window, monkeypatch):
+    w, messages = window
+    closed = []
+    opened = []
+    writes = []
+    reply = b"IMPROV\x01\x04\x14\x03\x12\x11http://192.0.2.3/"
+    reads = iter([b"secret-uart-password\nASNET/1 WIFI 192.0.2.4\r\nASNET/1 LAN DOWN\n",
+                  b"IMPROV\x01\x01\x01\x04\xe4\n", reply + bytes([sum(reply) % 256, 10])])
+    waiting = threading.Event()
+    copied = []
+
+    class Clipboard:
+        setText = staticmethod(copied.append)
+
+    monkeypatch.setattr(ui.QApplication, "clipboard", lambda: Clipboard)
+
+    class Port:
+        def __init__(self, **kwargs):
+            assert kwargs == dict(port=None, baudrate=115200, bytesize=8, parity="N",
+                                  stopbits=1, timeout=0.05, write_timeout=0.1)
+
+        def open(self):
+            assert self.port == "COM_TEST" and self.dtr is self.rts is False
+
+        def write(self, data):
+            writes.append(data)
+            return len(data)
+
+        def read(self, size):
+            data = next(reads, None)
+            if data is None:
+                waiting.set()
+                threading.Event().wait(0.01)
+                return b""
+            return data
+
+        def close(self):
+            closed.append(self.port)
+            waiting.set()
+
+    monkeypatch.setattr("flasher.discovery.serial.Serial", Port)
+    monkeypatch.setattr("flasher.discovery.Search._resolve", lambda *args: None)
+    monkeypatch.setattr(flasher.esptool, "main", lambda argv: print("MAC: 02:ab:cd:00:11:22"))
+    monkeypatch.setattr(ui.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
+    install(w)
+    panel = w.addresses
+    assert waiting.wait(2)
+    panel.poll()
+    assert writes == [bytes.fromhex("494d50524f560103020300e60a")]
+    assert panel.target == ("COM_TEST", "02abcd001122", "radex-usb")
+    assert panel.values == {"WIFI": ("192.0.2.3", "COM")} and panel.search is None
+    log = w._journal.path.read_text(encoding="utf8")
+    assert "192.0.2.3" in log
+    for raw in ("secret-uart", "IMPROV", "192.0.2.4", "LAN DOWN", "http://192.0.2.3"):
+        assert raw not in log + w.txt_log.toPlainText()
+    assert not opened and not panel.rows["LAN"][2].isEnabled()
+    panel.rows["WIFI"][1].click()
+    assert copied == ["192.0.2.3"]
+    panel.rows["WIFI"][2].click()
+    assert opened == ["http://192.0.2.3/"]
+    waiting.clear()
+    panel.retry.click()
+    assert waiting.wait(2) and closed == ["COM_TEST"] and not panel.values
+    panel.search.deadline = 0
+    panel.poll()
+    assert panel.search is None and "IP не найден" in panel.status.text()
+    assert w.progress.value() == 100 and w.progress.format() == "готово"
+    panel.retry.click()
+    w.cbo_port.setCurrentIndex(-1)
+    assert panel.search is panel.target is None and panel.isHidden()
+    assert len(messages) == 1
+
+
+def test_new_attempt_clears_old_mac_and_stops_reader(window, monkeypatch):
+    w, _ = window
+    monkeypatch.setattr("flasher.discovery.Search._resolve", lambda *args: None)
+    monkeypatch.setattr(flasher.esptool, "main", lambda argv: print("BASE MAC: 02:00:11:22:33:44"))
+    install(w)
+    old = w.addresses.search
+    assert w.addresses.target[1] == "020011223344"
+
+    def next_attempt(argv):
+        assert not old._reader.is_alive()
+        return 0
+
+    monkeypatch.setattr(flasher.esptool, "main", next_attempt)
+    install(w)
+    assert w.addresses.target[1] is None and not old._reader.is_alive()
+    current = w.addresses.search
+    w.cbo_project.setCurrentIndex(1)
+    assert w.addresses.target is None and not current._reader.is_alive()
+
+
+def test_update_starts_search_before_dialog_and_close_stops_it(window, monkeypatch):
+    w, _ = window
+    project = w.cbo_project.currentData()
+    assets = tuple(FirmwareAsset(name, "", 4, "a" * 64) for name in
+                   (project.app_asset_name, project.update_extra_assets[0][1]))
+    w._on_fetch_done([FirmwareRelease("update", assets, "")])
+    w.chk_update.setChecked(True)
+    monkeypatch.setattr("flasher.worker.flash", lambda *args, **kwargs: True)
+    observed = []
+    monkeypatch.setattr(ui.QMessageBox, "information",
+                        lambda *args: observed.append((args[-1], w.addresses.search)))
+    w.btn_install.click()
+    assert w._worker.wait(3000)
+    ui.QApplication.processEvents()
+    message, reader = observed[0]
+    assert "Обновление завершено" in message and reader is not None
+    assert w.close() and not reader._reader.is_alive()
+
+
+def test_missing_journal_warns_instead_of_creating_partial_log(window, tmp_path):
+    w, _ = window
+    missing = tmp_path / "absent.log"
+    w._journal.path = missing
+    w.btn_log.setEnabled(True)
+    w._log_address("LAN 192.0.2.3 (COM)")
+    assert not missing.exists() and w._journal.failed
+    assert "Журнал сохранён не полностью" in w.txt_log.toPlainText()
+    assert not w.btn_log.isEnabled()
+
+
+def test_ambiguous_mdns_clears_previous_address(window, monkeypatch):
+    from flasher import discovery as d
+
+    w, _ = window
+    monkeypatch.setattr(d.Search, "_listen", lambda *args: None)
+    panel = w.addresses
+    search = panel.search = d.Search("COM_TEST", None, "other")
+    search._values["LAN"] = (None, "COM")
+    answers = ["192.0.2.3"]
+    monkeypatch.setattr(d.socket, "getaddrinfo", lambda *args: [(0, 0, 0, "", (ip, 0)) for ip in answers])
+    value, copy, browse = panel.rows["WIFI"]
+    for expected in (True, False, True):
+        waits = iter([False, True])
+        monkeypatch.setattr(search._stop, "wait", lambda _: next(waits))
+        search._resolve("021234567890")
+        panel.poll()
+        assert ("192.0.2.3" in value.text()) == expected
+        assert copy.isEnabled() == browse.isEnabled() == expected
+        assert panel.values["LAN"] == (None, "COM")
+        answers[:] = ["192.0.2.3", "192.0.2.4"] if expected else ["192.0.2.3"]
+
+
+@pytest.mark.parametrize("change", ["serial_number", "vid", "pid", "gone", "missing"])
+def test_refresh_confirmed_usb_only(window, monkeypatch, change):
+    from types import SimpleNamespace
+    from flasher import ports
+
+    w, _ = window
+    device = SimpleNamespace(device="COM_TEST", description="CH340", manufacturer="test",
+                             vid=1, pid=2, serial_number="PRIVATE_SERIAL")
+    devices = [device]
+    monkeypatch.setattr(ports.serial.tools.list_ports, "comports", lambda: devices)
+    monkeypatch.setattr(ui, "list_candidates", ports.list_candidates)
+    w.btn_refresh.click()
+    install(w)
+    original = w.addresses.search
+    device.description = "CH340 updated"
+    w.btn_refresh.click()
+    assert w.addresses.target and w.addresses.search is original
+    assert w.progress.value() == 100 and "PRIVATE_SERIAL" not in w.txt_log.toPlainText()
+    w.addresses.retry.click()
+    assert w.addresses.search is not original and not original._reader.is_alive()
+    if change == "gone":
+        devices.clear()
+    elif change == "missing":
+        device.serial_number = None
+    else:
+        setattr(device, change, "different" if change == "serial_number" else 3)
+    w.btn_refresh.click()
+    assert w.addresses.target is w.addresses.search is None
+
+
+def test_refresh_unconfirmed_usb_resets_search(window):
+    w, _ = window
+    install(w)
+    w.btn_refresh.click()
+    assert w.addresses.target is w.addresses.search is None

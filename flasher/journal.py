@@ -37,6 +37,16 @@ class Journal:
                 self.failed = True
                 self.close()
 
+    def append_result(self, line: str) -> None:
+        """Append a later discovery event to this completed attempt only."""
+        if self.path is not None and not self.failed:
+            try:
+                with self.path.open("r+", encoding="utf-8") as output:
+                    output.seek(0, os.SEEK_END)
+                    output.write(line + "\n")
+            except OSError:
+                self.failed = True
+
     def close(self) -> None:
         if self._file is not None:
             try:

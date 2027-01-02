@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import serial.tools.list_ports
 
@@ -22,6 +22,7 @@ class PortInfo:
     description: str
     is_esp_likely: bool
     is_blacklisted: bool
+    usb_identity: tuple[int, int, str] | None = field(default=None, repr=False)
 
     @property
     def display(self) -> str:
@@ -40,7 +41,12 @@ def list_candidates() -> list[PortInfo]:
     for p in serial.tools.list_ports.comports():
         desc = (p.description or "") + " " + (p.manufacturer or "")
         esp, blk = _classify(desc.lower())
-        out.append(PortInfo(p.device, p.description or "?", esp, blk))
+        identity = None
+        serial_number = p.serial_number or ""
+        # Windows may return a generated instance path instead of a USB serial.
+        if p.vid is not None and p.pid is not None and serial_number.strip() and "&" not in serial_number:
+            identity = (p.vid, p.pid, serial_number)
+        out.append(PortInfo(p.device, p.description or "?", esp, blk, identity))
     out.sort(key=lambda x: (x.is_blacklisted, not x.is_esp_likely, x.device))
     return out
 

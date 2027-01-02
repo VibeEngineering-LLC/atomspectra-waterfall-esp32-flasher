@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QHBoxLayout,
 _PROGRESS_RE = re.compile(r"\((\d{1,3})\s*%\)")
 
 from . import __version__
+from .address_panel import AddressPanel
+from .discovery import base_mac
 from .journal import Journal
 from .ports import list_candidates, pick_default
 from .esphome_nvs_ui import EsphomeNvsMixin
@@ -191,6 +193,10 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self._build_row_mac(root)
         self._build_row_install(root)
         self._build_row_progress(root)
+        self.addresses = AddressPanel()
+        self.addresses.log.connect(self._log_address)
+        self.cbo_port.currentIndexChanged.connect(self.addresses.reset)
+        root.addWidget(self.addresses)
         self._build_log(root)
         self._refresh_ports(initial=True)
         self._on_project_changed(0)
@@ -481,6 +487,14 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
                 self.progress.setValue(v)
                 self.progress.setFormat(f"{v}%")
 
+    def _log_address(self, message):
+        line = self._redact(f"[IP] {message}")
+        self.txt_log.appendPlainText(line)
+        if not self._journal.failed:
+            self._journal.append_result(line)
+            if self._journal.failed:
+                self._finish_log()
+
     def _refresh_ports(self, *, initial: bool = False) -> None:
         items = list_candidates()
         selected = pick_default(items) if initial else self.cbo_port.currentData()
@@ -497,7 +511,13 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
                                              else "Нет доступных портов")
             self.cbo_port.setCurrentIndex(index)
         self.btn_refresh.setToolTip(f"Показано портов {self.cbo_port.count()} из {len(items)}")
-        self._refresh_install()
+        current = self.cbo_port.currentData()
+        if not (self.addresses.target and current and selected
+                and self.addresses.target[0] == current.device == selected.device
+                and current.usb_identity and current.usb_identity == selected.usb_identity
+                and sum(item.usb_identity == current.usb_identity for item in items) == 1):
+            self.addresses.reset()
+        self._refresh_install(preserve_result=self.addresses.target is not None)
 
     def _start_thread(self, thread):
         # Qt может доставить результат до полного завершения run().
@@ -515,6 +535,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
             thread.deleteLater()
 
     def _on_project_changed(self, _index: int = 0) -> None:
+        self.addresses.reset()
         prj: Project | None = self.cbo_project.currentData()
         if prj is None:
             return
@@ -598,6 +619,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
     def _show_versions(self) -> None:
         if self._busy or not self._releases:
             return
+        self.addresses.reset()
         visible = [r for r in self._releases if self.chk_prerelease.isChecked() or not r.prerelease]
         self.cbo_version.blockSignals(True)
         self.cbo_version.clear()
@@ -654,6 +676,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.lbl_firmware.setToolTip(reason)
 
     def _on_version_changed(self, _index: int = 0) -> None:
+        self.addresses.reset()
         rel = self.cbo_version.currentData()
         if rel is not None:
             self._release = rel
@@ -663,6 +686,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
     def _on_fetch_error(self, msg: str, kind: str) -> None:
         if not self._current_fetch():
             return
+        self.addresses.reset()
         self._release_key = None
         self._release = None
         self._releases = []
@@ -821,6 +845,10 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self._start_flash(prj, pi.device, assets, wifi_data, mac_data)
 
     def _start_flash(self, prj: Project, port: str, assets: tuple, wifi_data, mac_data) -> None:
+        if not self.addresses.reset():
+            self._refresh_install(preserve_result=True)
+            QMessageBox.warning(self, "COM", "Порт освобождается. Повторите установку позже.")
+            return
         self._busy = True
         self._cleanup_warning = ""
         self._erase_started = False
@@ -919,10 +947,28 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         self.progress.setValue(0)
         self.progress.setFormat("прошивка...")
         self._worker = FlashWorker(prj, port, baud=self.cbo_baud.currentData(), erase_first=erase)
-        self._worker.log.connect(self._log)
+        self._flash_macs = set()
+        self._worker.log.connect(self._flash_log)
         self._worker.phase.connect(self._on_phase)
         self._worker.done.connect(self._on_done)
         self._start_thread(self._worker)
+
+    def _flash_log(self, line):
+        if self.sender() is self._worker:
+            if mac := base_mac(line):
+                self._flash_macs.add(mac)
+            self._log(line)
+
+    def _after_success(self):
+        hint = self._finish_log()
+        self._restore_controls()
+        selected = self.cbo_port.currentData()
+        if (selected and selected.device == self._target[0]
+                and self.cbo_project.currentData().key == self._active_project.key):
+            mac = next(iter(self._flash_macs)) if len(self._flash_macs) == 1 else None
+            self.addresses.target = selected.device, mac, self._active_project.key
+            self.addresses.start()
+        return hint
 
     def _restore_controls(self) -> None:
         self._busy = False
@@ -955,8 +1001,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
                 if self._cleanup_warning:
                     note = (note + "\n" + self._cleanup_warning).strip()
                 self._log(note)
-                hint = self._finish_log()
-                self._restore_controls()
+                hint = self._after_success()
                 show = QMessageBox.warning if self._cleanup_warning else QMessageBox.information
                 show(self, "Установка", f"Плата прошита.\n{note}\n\n{hint}")
                 return
@@ -966,8 +1011,7 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
                 for line in steps.splitlines():
                     self._log(line)
             body = "Плата прошита.\n\n" + (steps if steps else "")
-            hint = self._finish_log()
-            self._restore_controls()
+            hint = self._after_success()
             if self._journal.failed:
                 body += "\n\n" + hint
             QMessageBox.information(self, "Установка", body.rstrip())
@@ -1000,6 +1044,10 @@ class MainWindow(EsphomeNvsMixin, QMainWindow):
         if self._busy or any(t.isRunning() for t in self._threads):
             e.ignore()
             self.statusBar().showMessage("Дождитесь завершения операции перед выходом.", 5000)
+            return
+        if not self.addresses.reset():
+            e.ignore()
+            self.statusBar().showMessage("Порт освобождается. Повторите выход.", 3000)
             return
         super().closeEvent(e)
 

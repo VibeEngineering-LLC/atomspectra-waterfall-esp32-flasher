@@ -3,15 +3,15 @@
 This file lists third-party software delivered in this repository and in the Windows release package of the flasher. The project's own code is under the licence in [LICENSE](LICENSE); the components below keep their own licences.
 Здесь перечислено стороннее ПО, поставляемое в этом репозитории и в сборке для Windows. Собственный код проекта — по [LICENSE](LICENSE); компоненты ниже сохраняют свои лицензии.
 
-## Flasher 0.8.4 · Windows x64
+## Flasher 0.8.5 · Windows x64
 
-В 0.8.4 образы прошивки AtomSpectra загружаются отдельно. Сведения об образах ниже относятся к прежним выпускам.
-Version 0.8.4 downloads AtomSpectra firmware separately. The firmware image notices below apply to earlier releases.
+В 0.8.5 образы прошивки AtomSpectra загружаются отдельно. Сведения об образах ниже относятся к прежним выпускам.
+Version 0.8.5 downloads AtomSpectra firmware separately. The firmware image notices below apply to earlier releases.
 
-Сборка `atomspectra-waterfall-esp32-flasher-0.8.4.zip` распространяется по [GPL-3.0-or-later](LICENSES/GPL-3.0.txt). Собственный код проекта сохраняет [MIT](LICENSE).
+Сборка `atomspectra-waterfall-esp32-flasher-0.8.5.zip` распространяется по [GPL-3.0-or-later](LICENSES/GPL-3.0.txt). Собственный код проекта сохраняет [MIT](LICENSE).
 The Windows ZIP, including the executable and its `_internal` directory, is distributed under GPL-3.0-or-later. The project's own sources remain under MIT.
 
-[Source / Исходники](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/tree/v0.8.4) · [Build environment / Версии пакетов сборки](requirements-build-0.8.1.txt)
+[Source / Исходники](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/tree/v0.8.5) · [Build environment / Версии пакетов сборки](requirements-build-0.8.1.txt)
 
 - [CPython 3.12.3](https://github.com/python/cpython/tree/v3.12.3)
 - [esptool 4.12.0](https://github.com/espressif/esptool/tree/v4.12.0)
@@ -29,7 +29,7 @@ python -m PyInstaller --noconfirm --clean atomspectra-waterfall-esp32-flasher.sp
 Распакуйте ZIP целиком. EXE и папка `_internal` должны находиться рядом.
 Extract the entire ZIP. Keep the executable and `_internal` in the same directory.
 
-### Состав 0.8.4 / Components of 0.8.4
+### Состав 0.8.5 / Components of 0.8.5
 
 | Назначение / Role | Компоненты / Components |
 | --- | --- |
