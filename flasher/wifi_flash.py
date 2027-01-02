@@ -120,13 +120,18 @@ def apply_wifi_nvs(segments: tuple[FlashSegment, ...], nvs_offset: int, image: b
 
         # Полностью содержит NVS?
         if seg_start <= nvs_start and seg_end >= nvs_end:
-            # Заменяем сегмент
-            from .updater import _verify_sha
-            if ((seg.expected_size is not None and seg_size != seg.expected_size)
-                    or not _verify_sha(seg.path, seg.expected_sha256)):
+            # Проверяем и преобразуем один снимок исходника. Временная копия
+            # сверяется с этим эталоном перед обращением к плате.
+            original = bytearray(seg.path.read_bytes())
+            if (len(original) != seg_size
+                    or (seg.expected_size is not None and seg_size != seg.expected_size)
+                    or (seg.expected_sha256 and sha256(original).hexdigest() != seg.expected_sha256.lower())):
                 raise WifiNvsError("изменился исходный образ")
-            new_path = splice_region(seg.path, nvs_offset - seg.offset, image)
-            new_seg = FlashSegment(seg.offset, new_path, True, seg_size)
+            offset = nvs_offset - seg.offset
+            original[offset:offset + len(image)] = image
+            expected = sha256(original).hexdigest()
+            new_path = splice_region(seg.path, offset, image)
+            new_seg = FlashSegment(seg.offset, new_path, True, seg_size, expected)
             
             # Создаём новый кортеж с заменой
             new_segments = list(segments)
@@ -149,7 +154,7 @@ def apply_wifi_nvs(segments: tuple[FlashSegment, ...], nvs_offset: int, image: b
             raise SettingsCleanupError(CLEANUP_WARNING) from None
         raise
 
-    new_seg = FlashSegment(nvs_offset, nvs_path, True, len(image))
+    new_seg = FlashSegment(nvs_offset, nvs_path, True, len(image), sha256(image).hexdigest())
     return segments + (new_seg,)
 
 

@@ -1,4 +1,5 @@
 import dataclasses
+from hashlib import sha256
 import os
 import tempfile
 import pytest
@@ -114,6 +115,54 @@ def test_apply_appends_when_not_covered(tmp_path, tmp_secret_dir):
     assert segs[1].offset == 0x9000
     assert segs[1].secret is True
     assert segs[1].path.read_bytes() == IMG
+    assert segs[1].expected_sha256 == sha256(IMG).hexdigest()
+
+
+@pytest.mark.parametrize("key", ["radex-usb", "radex-gateway", "atomfast-gateway-idf",
+                                 "atomspectra-waterfall-esp32"])
+def test_prepared_wifi_digest_rejects_same_size_change_before_device(factory, tmp_secret_dir,
+                                                                   monkeypatch, key):
+    profile = PROJECT_REGISTRY[key]
+    source = FlashSegment(0, factory, False, len(FACTORY_CONTENT), sha256(FACTORY_CONTENT).hexdigest())
+    project = dataclasses.replace(profile, segments=(source,))
+    image = build_wifi_nvs_image(SSID, PASS, profile.wifi_nvs_size, profile.wifi_nvs_extra_u8)
+    offset = profile.wifi_nvs_offset
+    expected = FACTORY_CONTENT[:offset] + image + FACTORY_CONTENT[offset + len(image):]
+    touched = []
+    monkeypatch.setattr(flasher_mod, "_flash_capacity",
+                        lambda *args: touched.append("capacity") or (profile.required_flash or 16 << 20))
+    monkeypatch.setattr(flasher_mod, "_run_esptool",
+                        lambda args, log: touched.append("erase" if "erase_flash" in args else "write") or True)
+    prepared = prepare_wifi_nvs(project, SSID, PASS, lambda _: None)
+    segment, = prepared.segments
+    assert segment.secret and segment.expected_sha256 == sha256(expected).hexdigest()
+    cleanup = []
+    monkeypatch.setattr(flasher_mod, "wipe_secret_segments", lambda segments: cleanup.append(segments) or True)
+    assert flasher_mod.flash(prepared, "TEST", print, erase_first=True)
+    assert touched == ["capacity", "erase", "write"]
+    assert cleanup == [prepared.segments] and factory.read_bytes() == FACTORY_CONTENT
+    touched.clear()
+    with segment.path.open("r+b") as copy:
+        copy.seek(offset)
+        copy.write(bytes([image[0] ^ 1]))
+    assert segment.path.stat().st_size == len(FACTORY_CONTENT)
+    assert not flasher_mod.flash(prepared, "TEST", print, erase_first=True)
+    assert not touched
+    assert cleanup == [prepared.segments, prepared.segments] and factory.read_bytes() == FACTORY_CONTENT
+
+
+def test_digest_uses_verified_source_not_spliced_file(factory, tmp_secret_dir, monkeypatch):
+    from flasher import wifi_flash
+
+    def corrupt(src, offset, image):
+        return splice_region(src, offset, bytes([image[0] ^ 1]) + image[1:])
+
+    monkeypatch.setattr(wifi_flash, "splice_region", corrupt)
+    source = FlashSegment(0x8000, factory, False, len(FACTORY_CONTENT), sha256(FACTORY_CONTENT).hexdigest())
+    result, = apply_wifi_nvs((source,), 0x9000, IMG)
+    expected = FACTORY_CONTENT[:0x1000] + IMG + FACTORY_CONTENT[0x1000 + len(IMG):]
+    assert result.expected_sha256 == sha256(expected).hexdigest()
+    assert sha256(result.path.read_bytes()).hexdigest() != result.expected_sha256
 
 
 def test_apply_rejects_partial_overlap(tmp_path, tmp_secret_dir):

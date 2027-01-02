@@ -6,7 +6,7 @@
 > **Неофициальный проект.** Не связан с изготовителями упомянутых здесь приборов, плат и программ и не одобрен, не спонсирован ими.
 > Названия принадлежат их владельцам и используются только для указания совместимости.
 
-**[Скачать 0.8.3 для Windows x64](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.3/atomspectra-waterfall-esp32-flasher-0.8.3.zip)** · [Описание выпуска](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/tag/v0.8.3) · [SHA-256](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.3/SHA256SUMS.txt) · [Изменения](CHANGELOG.md)
+**[Скачать 0.8.4 для Windows x64](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.4/atomspectra-waterfall-esp32-flasher-0.8.4.zip)** · [Описание выпуска](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/tag/v0.8.4) · [SHA-256](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/download/v0.8.4/SHA256SUMS.txt) · [Изменения](CHANGELOG.md)
 
 Программа устанавливает прошивки на платы ESP32 через USB. Вы выбираете проект, версию и COM-порт. Прошивальщик находит подходящий образ в GitHub Releases и записывает его на плату. Для запуска готовой сборки Python не требуется.
 
@@ -14,9 +14,9 @@
 
 Понадобятся Windows 10 или 11 x64, доступ к GitHub и USB-кабель с передачей данных. Перед установкой сохраните важные записи и настройки.
 
-1. Скачайте `atomspectra-waterfall-esp32-flasher-0.8.3.zip` и `SHA256SUMS.txt` из [выпуска v0.8.3](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/tag/v0.8.3). В PowerShell из папки загрузок выполните `Get-FileHash .\atomspectra-waterfall-esp32-flasher-0.8.3.zip -Algorithm SHA256`. Сверьте результат со строкой ZIP в `SHA256SUMS.txt`. При несовпадении остановитесь.
+1. Скачайте `atomspectra-waterfall-esp32-flasher-0.8.4.zip` и `SHA256SUMS.txt` из [выпуска v0.8.4](https://github.com/VibeEngineering-LLC/atomspectra-waterfall-esp32-flasher/releases/tag/v0.8.4). В PowerShell из папки загрузок выполните `Get-FileHash .\atomspectra-waterfall-esp32-flasher-0.8.4.zip -Algorithm SHA256`. Сверьте результат со строкой ZIP в `SHA256SUMS.txt`. При несовпадении остановитесь.
 
-   Распакуйте весь архив. Оставьте папку `_internal` рядом с `atomspectra-waterfall-esp32-flasher-0.8.3.exe`. Подключите плату и запустите EXE из распакованной папки.
+   Распакуйте весь архив. Оставьте папку `_internal` рядом с `atomspectra-waterfall-esp32-flasher-0.8.4.exe`. Подключите плату и запустите EXE из распакованной папки.
 
 2. В поле **Проект** выберите точную модель и вариант подключения прибора. При запуске выбран Radex USB. Для «Водопада» на плате с RJ45 выберите **AtomSpectra · Waveshare ESP32-S3-ETH**.
 3. Дождитесь списка **Версия**. По умолчанию видны только стабильные выпуски прошивки. Флажок **Показывать пререлизы** добавляет предварительные версии из уже полученного списка. У них есть пометка «пререлиз». Номер версии прошивальщика и версия прошивки платы различаются.
